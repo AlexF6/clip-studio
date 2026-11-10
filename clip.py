@@ -318,6 +318,19 @@ def presets_command() -> None:
     console.print(table)
 
 
+def _open_browser(url: str) -> None:
+    """Abre la URL; en WSL usa el navegador de Windows (gio falla con HEAD → 405)."""
+    import platform
+    import shutil
+    import subprocess
+    import webbrowser
+
+    if "microsoft" in platform.uname().release.lower() and shutil.which("explorer.exe"):
+        subprocess.Popen(["explorer.exe", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        webbrowser.open(url)
+
+
 @app.command("gui")
 def gui_command(
     host: str = typer.Option("127.0.0.1", "--host", help="Interfaz de red donde escuchar"),
@@ -333,7 +346,7 @@ def gui_command(
     url = f"http://{host}:{port}"
     console.print(f"[bold green]🎬 Clips Studio en[/bold green] {url}  [dim](Ctrl+C para salir)[/dim]")
     if open_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        threading.Timer(1.0, lambda: _open_browser(url)).start()
     uvicorn.run("gui.server:app", host=host, port=port, log_level="warning")
 
 
