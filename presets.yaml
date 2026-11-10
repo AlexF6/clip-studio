@@ -1,0 +1,57 @@
+presets:
+  hormozi:
+    description: "Estilo Alex Hormozi: mayúsculas, fuente gruesa, borde negro fuerte y resaltado activo con efecto pop"
+    font_name: "DejaVu Sans"
+    font_size: 82
+    bold: true
+    uppercase: true
+    primary_color: "#FFFFFF"
+    highlight_color: "#FFE600"
+    secondary_highlight_color: "#00FF66"
+    outline_color: "#000000"
+    back_color: "#80000000"
+    outline_width: 7
+    shadow_depth: 4
+    margin_v: 440
+    alignment: 2
+    max_words_per_chunk: 3
+    max_chars_per_chunk: 20
+    pop_scale: 115
+
+  tiktok:
+    description: "Estilo TikTok/Reels moderno: texto limpio con resaltado en cian brillante y sombra suave"
+    font_name: "DejaVu Sans"
+    font_size: 74
+    bold: true
+    uppercase: false
+    primary_color: "#FFFFFF"
+    highlight_color: "#00F2FE"
+    secondary_highlight_color: "#FF0050"
+    outline_color: "#000000"
+    back_color: "#90000000"
+    outline_width: 5
+    shadow_depth: 3
+    margin_v: 420
+    alignment: 2
+    max_words_per_chunk: 4
+    max_chars_per_chunk: 24
+    pop_scale: 110
+
+  minimal:
+    description: "Estilo minimalista: subtítulo elegante en la parte inferior con resaltado suave en amarillo"
+    font_name: "DejaVu Sans"
+    font_size: 64
+    bold: true
+    uppercase: false
+    primary_color: "#F5F5F7"
+    highlight_color: "#FFD60A"
+    secondary_highlight_color: "#FFD60A"
+    outline_color: "#111111"
+    back_color: "#60000000"
+    outline_width: 4
+    shadow_depth: 2
+    margin_v: 340
+    alignment: 2
+    max_words_per_chunk: 5
+    max_chars_per_chunk: 30
+    pop_scale: 105
