@@ -35,6 +35,8 @@ const state = {
   zoomDirty: true,
   corrections: {},
   reloadedTranscriptFor: new Set(),
+  track: null,
+  trackKey: "",
 };
 
 /* ---------------- Utilidades ---------------- */
@@ -481,6 +483,8 @@ function selectVideo(v) {
   state.stopAtEnd = false;
   state.wave = null;
   state.zoomWin = null;
+  state.track = null;
+  state.trackKey = "";
 
   $("#stage-empty").hidden = true;
   $("#stage-body").hidden = false;
@@ -493,8 +497,52 @@ function selectVideo(v) {
 
   loadTranscript();
   loadWaveform(v);
+  scheduleSmartTrack();
   renderHighlights();
   updateRenderButton();
+}
+
+let trackTimer = null;
+function scheduleSmartTrack() {
+  clearTimeout(trackTimer);
+  if (!state.current || currentMode() !== "smart_crop") return;
+  trackTimer = setTimeout(loadSmartTrack, 350);
+}
+
+async function loadSmartTrack() {
+  const v = state.current;
+  if (!v || currentMode() !== "smart_crop") return;
+  const aspect = form.elements.aspect.value || "9:16";
+  const key = `${v.name}|${state.start.toFixed(2)}|${state.end.toFixed(2)}|${aspect}`;
+  if (state.trackKey === key) return;
+  state.trackKey = key;
+  try {
+    const res = await api(
+      `/api/track?video=${encodeURIComponent(v.name)}&start=${state.start}&end=${state.end}&aspect=${encodeURIComponent(aspect)}`
+    );
+    if (state.current !== v || state.trackKey !== key) return;
+    state.track = res;
+    state.previewDirty = true;
+    updatePreviewCaption();
+  } catch (_) {
+    if (state.trackKey === key) state.track = null;
+  }
+}
+
+function evaluateTrackX(track, tRel) {
+  const kfs = track?.keyframes;
+  if (!kfs?.length) return null;
+  if (kfs.length === 1 || tRel <= kfs[0].t) return kfs[0].x;
+  const panDur = track.pan_duration || 0.45;
+  for (let i = 0; i < kfs.length - 1; i++) {
+    const a = kfs[i], b = kfs[i + 1];
+    if (tRel < b.t) {
+      const panStart = Math.max(a.t, Number((b.t - panDur).toFixed(2)));
+      if (tRel < panStart || panStart >= b.t || a.x === b.x) return a.x;
+      return a.x + (b.x - a.x) * ((tRel - panStart) / (b.t - panStart));
+    }
+  }
+  return kfs[kfs.length - 1].x;
 }
 
 async function loadWaveform(v) {
@@ -583,6 +631,7 @@ function setRange(start, end) {
   if (!zoomDrag) state.zoomWin = null;
   renderRange();
   renderTranscriptRange();
+  scheduleSmartTrack();
 }
 
 /* ---------------- Ajuste a palabras / frases ---------------- */
@@ -1253,7 +1302,16 @@ $("#btn-find-highlights").addEventListener("click", () => {
   });
 });
 
-const MODE_LABEL = { smart_crop: "seguir rostro", blur_bg: "fondo difuminado", split_screen: "pantalla dividida", center_crop: "recorte central" };
+const MODE_LABEL = {
+  smart_crop: "seguir rostro",
+  blur_bg: "fondo difuminado",
+  split_screen: "pantalla dividida",
+  center_crop: "recorte central",
+  manual_crop: "encuadre manual",
+  fit_color: "encajar en color",
+  stack: "cámara + pantalla",
+  pip: "imagen en imagen",
+};
 
 function autopilotParams() {
   return {
@@ -1352,15 +1410,21 @@ form.addEventListener("input", (e) => {
   if (e.target.name === "engine") renderTranscript();  // recalcula los tiempos estimados
   updatePreviewCaption();
   onLayoutChange();
+  if (e.target.name === "mode" || e.target.name === "aspect") scheduleSmartTrack();
 });
 form.addEventListener("submit", (e) => e.preventDefault());
 
 function updatePreviewCaption() {
   const mode = getSettings().mode;
   const [tw, th] = currentAspect();
-  $("#preview-caption").textContent = mode === "smart_crop"
-    ? "Vista previa aproximada · el seguimiento de rostro se calcula al renderizar"
-    : `Vista previa aproximada · ${tw}×${th}`;
+  if (mode === "smart_crop") {
+    const n = state.track?.keyframes?.length;
+    $("#preview-caption").textContent = n
+      ? `Seguimiento activo YuNet · ${n} punto${n > 1 ? "s" : ""} · ${tw}×${th}`
+      : `Calculando seguimiento de rostro… · ${tw}×${th}`;
+  } else {
+    $("#preview-caption").textContent = `Vista previa aproximada · ${tw}×${th}`;
+  }
 }
 
 /* ---------------- Vista previa 9:16 (canvas) ---------------- */
@@ -1394,7 +1458,10 @@ function cssColor(hex) {
   return `#${c}`;
 }
 
-const POWER_WORDS = new Set(["nunca", "siempre", "secreto", "error", "dinero", "gratis", "importante", "increíble", "mejor", "peor", "clave", "éxito", "100", "millones"]);
+const POWER_WORDS = new Set([
+  "nunca", "siempre", "secreto", "error", "dinero", "gratis", "importante", "increíble", "mejor", "peor", "clave", "éxito", "100", "millones", "cero", "rápido", "privado", "local",
+  "never", "always", "secret", "mistake", "money", "free", "important", "incredible", "insane", "best", "worst", "key", "success", "million", "millions", "zero", "faster", "private", "stop", "gpu", "ai",
+]);
 function isPowerWord(w) {
   if (/[!?$%]|\d/.test(w)) return true;
   return POWER_WORDS.has(w.replace(/[^\p{L}\p{N}_]+/gu, "").toLowerCase());
@@ -1523,8 +1590,18 @@ function drawFrame(mode) {
   }
 
   const [tw, th] = currentAspect();
-  if (Math.abs(vw / vh - tw / th) < 0.05 || mode === "center_crop" || mode === "smart_crop") {
+  if (Math.abs(vw / vh - tw / th) < 0.05 || mode === "center_crop") {
     cover(0, 0, vw, vh, 0, 0, CW, CH);
+  } else if (mode === "smart_crop") {
+    const tRel = clamp((player.currentTime || 0) - state.start, 0, Math.max(0, state.end - state.start));
+    const trackX = evaluateTrackX(state.track, tRel);
+    if (trackX != null && state.track?.crop_width && state.track?.src_width) {
+      const sx = (trackX / state.track.src_width) * vw;
+      const sw = (state.track.crop_width / state.track.src_width) * vw;
+      ctx.drawImage(player, clamp(sx, 0, Math.max(0, vw - sw)), 0, sw, vh, 0, 0, CW, CH);
+    } else {
+      cover(0, 0, vw, vh, 0, 0, CW, CH);
+    }
   } else if (mode === "blur_bg") {
     ctx.save();
     ctx.filter = "blur(14px) brightness(0.72) saturate(0.85)";

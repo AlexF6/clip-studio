@@ -14,10 +14,10 @@ import numpy as np
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from clipper.corrections import apply_corrections, load_corrections, save_corrections
-from clipper.framing import detect_faces, get_video_info
+from clipper.framing import detect_faces, get_video_info, track_speaker_camera
 from clipper.highlights import find_best_highlights, refine_highlight
 from clipper.models import (
     ASPECT_SIZES,
@@ -39,6 +39,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 WORK_DIR = PROJECT_ROOT / "work"
 CORRECTIONS_PATH = PROJECT_ROOT / "corrections.yaml"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"}
 WAVE_RATE = 25  # picos de audio por segundo para la forma de onda
 SCAN_MODEL = "tiny"  # pasada rápida para navegar y elegir momentos (~27x tiempo real en CPU)
@@ -131,7 +132,7 @@ class JobRequest(BaseModel):
     progress_bar: bool = True
     output_name: Optional[str] = None
     aspect: str = "9:16"
-    layout: LayoutParams = LayoutParams()
+    layout: LayoutParams = Field(default_factory=LayoutParams)
 
 
 JOBS: Dict[str, Dict[str, Any]] = {}
@@ -437,26 +438,66 @@ def faces(video: str, t: float = 0.0) -> List[Dict[str, float]]:
     return [r.model_dump() for r in detect_faces(_safe_file(INPUT_DIR, video), t)]
 
 
+@app.get("/api/track")
+def track(
+    video: str,
+    start: float = 0.0,
+    end: Optional[float] = None,
+    aspect: str = "9:16",
+    sample_interval: float = 0.4,
+) -> Dict[str, Any]:
+    """
+    Devuelve la trayectoria suavizada de `smart_crop` (keyframes + caras detectadas por muestra)
+    con caché en `work/`, para que la vista previa coincida 1:1 con el render FFmpeg.
+    """
+    import json as _json
+
+    path = _safe_file(INPUT_DIR, video)
+    target_w, target_h = ASPECT_SIZES.get(aspect, ASPECT_SIZES["9:16"])
+    interval = max(0.15, min(2.0, float(sample_interval)))
+    s0 = max(0.0, float(start))
+    s1 = float(end) if end is not None else 0.0
+    cache_tag = f"track-{aspect}-{interval:.2f}"
+    cache = WORK_DIR / f"{_compute_cache_key(path, cache_tag, None, s0, s1 if s1 > s0 else None)}_track.json"
+    if cache.exists():
+        try:
+            return _json.loads(cache.read_text(encoding="utf-8"))
+        except Exception:
+            cache.unlink(missing_ok=True)
+    data = track_speaker_camera(
+        path,
+        start_sec=s0,
+        end_sec=s1,
+        target_w=target_w,
+        target_h=target_h,
+        sample_interval=interval,
+    )
+    cache.write_text(_json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
 @app.get("/api/waveform")
 def waveform(video: str) -> Dict[str, Any]:
     """Picos de audio (0-255, WAVE_RATE por segundo) en base64; se cachean en work/."""
     path = _safe_file(INPUT_DIR, video)
     cache = WORK_DIR / f"{_compute_cache_key(path, 'wave', None)}_wave.bin"
-    if not cache.exists():
+    if not cache.exists() or cache.stat().st_size == 0:
         sample_rate = 4000
         proc = subprocess.run(
             ["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "-"],
             capture_output=True,
         )
+        if proc.returncode != 0:
+            # Video sin pista de audio o error de lectura: no cachear un archivo vacío corrupto
+            return {"rate": WAVE_RATE, "peaks": ""}
         samples = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32)
         win = sample_rate // WAVE_RATE
         n = len(samples) // win
         if n == 0:
-            peaks = np.zeros(0, dtype=np.uint8)
-        else:
-            blocks = np.abs(samples[: n * win].reshape(n, win)).max(axis=1)
-            ref = max(1.0, float(np.percentile(blocks, 99)))  # ignora picos aislados
-            peaks = (np.clip(blocks / ref, 0, 1) * 255).astype(np.uint8)
+            return {"rate": WAVE_RATE, "peaks": ""}
+        blocks = np.abs(samples[: n * win].reshape(n, win)).max(axis=1)
+        ref = max(1.0, float(np.percentile(blocks, 99)))  # ignora picos aislados
+        peaks = (np.clip(blocks / ref, 0, 1) * 255).astype(np.uint8)
         cache.write_bytes(peaks.tobytes())
     data = cache.read_bytes()
     return {"rate": WAVE_RATE, "peaks": base64.b64encode(data).decode("ascii")}
@@ -515,8 +556,13 @@ def cancel_job(job_id: str) -> Dict[str, Any]:
 app.mount("/media/input", StaticFiles(directory=INPUT_DIR), name="input")
 app.mount("/media/output", StaticFiles(directory=OUTPUT_DIR), name="output")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+for _sub in ("assets", "models", "demo", "ort"):
+    if (WEB_DIST_DIR / _sub).is_dir():
+        app.mount(f"/{_sub}", StaticFiles(directory=WEB_DIST_DIR / _sub), name=f"web-{_sub}")
 
 
 @app.get("/")
 def index() -> FileResponse:
+    if (WEB_DIST_DIR / "index.html").is_file():
+        return FileResponse(WEB_DIST_DIR / "index.html")
     return FileResponse(STATIC_DIR / "index.html")

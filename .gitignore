@@ -7,3 +7,7 @@ output/*
 !output/.gitkeep
 input/*
 !input/.gitkeep
+web/node_modules/
+web/dist/
+web/public/ort/
+
