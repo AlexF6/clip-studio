@@ -89,28 +89,61 @@ def _group_words_into_chunks(
     return chunks
 
 
+POWER_WORDS_ES = {
+    "nunca",
+    "siempre",
+    "secreto",
+    "error",
+    "dinero",
+    "gratis",
+    "importante",
+    "increíble",
+    "mejor",
+    "peor",
+    "clave",
+    "éxito",
+    "100",
+    "millones",
+    "cero",
+    "rápido",
+    "privado",
+    "local",
+}
+
+POWER_WORDS_EN = {
+    "never",
+    "always",
+    "secret",
+    "mistake",
+    "money",
+    "free",
+    "important",
+    "incredible",
+    "insane",
+    "best",
+    "worst",
+    "key",
+    "success",
+    "million",
+    "millions",
+    "zero",
+    "faster",
+    "private",
+    "local",
+    "stop",
+    "gpu",
+    "ai",
+}
+
+POWER_WORDS = POWER_WORDS_ES | POWER_WORDS_EN
+
+
 def _is_power_word(word: str) -> bool:
-    """Determina si una palabra debe usar el color de acento secundario (números, signos de exclamación/pregunta o énfasis)."""
+    """Determina si una palabra debe usar el color de acento secundario (números, signos de exclamación/pregunta o énfasis ES/EN)."""
     if any(ch in word for ch in ("!", "?", "$", "%")) or any(ch.isdigit() for ch in word):
         return True
     clean = re.sub(r"\W+", "", word).lower()
-    power_set = {
-        "nunca",
-        "siempre",
-        "secreto",
-        "error",
-        "dinero",
-        "gratis",
-        "importante",
-        "increíble",
-        "mejor",
-        "peor",
-        "clave",
-        "éxito",
-        "100",
-        "millones",
-    }
-    return clean in power_set
+    return clean in POWER_WORDS
 
 
 def generate_ass_file(

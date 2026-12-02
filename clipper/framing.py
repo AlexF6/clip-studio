@@ -51,30 +51,109 @@ def get_video_info(video_path: Path) -> VideoInfo:
     return VideoInfo(width=width, height=height, fps=fps, duration=duration)
 
 
-def _detect_speaker_centers_opencv(
+def _mouth_motion_score(face: object, gray: object, prev_gray: object, small_w: int, small_h: int) -> float:
+    """Mide la actividad visual en la mitad inferior / región labial de un rostro entre dos fotogramas."""
+    import numpy as np
+
+    x, y, w, h = (float(face[0]), float(face[1]), float(face[2]), float(face[3]))
+    if w <= 1 or h <= 1:
+        return 0.0
+
+    # Si YuNet devuelve landmarks (15 valores), usamos las comisuras de la boca (10..13) con margen
+    if len(face) >= 14:
+        mx0 = min(float(face[10]), float(face[12]))
+        mx1 = max(float(face[10]), float(face[12]))
+        my = 0.5 * (float(face[11]) + float(face[13]))
+        pad_x = max(w * 0.22, (mx1 - mx0) * 0.45)
+        pad_y = max(h * 0.16, 4.0)
+        x0 = max(0, int(round(mx0 - pad_x)))
+        x1 = min(small_w, int(round(mx1 + pad_x)))
+        y0 = max(0, int(round(my - pad_y)))
+        y1 = min(small_h, int(round(my + pad_y)))
+    else:
+        x0 = max(0, int(round(x + w * 0.15)))
+        x1 = min(small_w, int(round(x + w * 0.85)))
+        y0 = max(0, int(round(y + h * 0.50)))
+        y1 = min(small_h, int(round(y + h * 1.00)))
+
+    if x1 <= x0 + 1 or y1 <= y0 + 1:
+        return 0.0
+
+    curr_roi = gray[y0:y1, x0:x1]
+    prev_roi = prev_gray[y0:y1, x0:x1]
+    if curr_roi.size == 0 or curr_roi.shape != prev_roi.shape:
+        return 0.0
+    return float(np.mean(np.abs(curr_roi.astype(np.float32) - prev_roi.astype(np.float32))))
+
+
+def select_active_face_index(
+    face_boxes: List[Tuple[float, float, float, float]],
+    motions: List[float],
+    last_x_norm: Optional[float] = None,
+) -> int:
+    """
+    Elige qué rostro corresponde al hablante activo combinando:
+    - movimiento facial/labial entre fotogramas (prioritario cuando hay 2+ personas hablando por turnos),
+    - tamaño relativo del rostro (área),
+    - continuidad espacial con el hablante previo (evita parpadeos).
+    `face_boxes` son tuplas normalizadas (x, y, w, h) en [0..1].
+    """
+    if not face_boxes:
+        return -1
+    if len(face_boxes) == 1:
+        return 0
+
+    areas = [max(1e-6, w * h) for _, _, w, h in face_boxes]
+    max_area = max(areas)
+    max_motion = max(motions) if motions else 0.0
+    min_motion = min(motions) if motions else 0.0
+    has_clear_motion = max_motion >= 3.5 and (max_motion >= min_motion * 1.22 + 0.8)
+
+    best_idx = 0
+    best_score = -1.0
+    for idx, (x, _, w, _) in enumerate(face_boxes):
+        cx = x + w * 0.5
+        area_norm = areas[idx] / max_area
+        near_prev = last_x_norm is not None and abs(cx - last_x_norm) < 0.16
+        stickiness = 0.14 if near_prev else 0.0
+
+        if has_clear_motion:
+            motion_norm = motions[idx] / max(1e-5, max_motion)
+            score = 0.58 * motion_norm + 0.28 * area_norm + stickiness
+        else:
+            # Sin diferencia clara de movimiento: prioriza continuidad para no saltar sin motivo
+            score = 0.65 * area_norm + (0.35 if near_prev else 0.0)
+
+        if score > best_score:
+            best_score = score
+            best_idx = idx
+    return best_idx
+
+
+def _detect_speaker_samples_opencv(
     video_path: Path,
     start_sec: float,
     end_sec: float,
     info: VideoInfo,
     sample_interval: float = 0.4,
-) -> List[Tuple[float, float]]:
+) -> List[dict]:
     """
-    Muestrea el segmento de video y devuelve una lista de (tiempo_relativo, centro_x_normalizado [0..1])
+    Muestrea el segmento de video y devuelve muestras estructuradas:
+    `{"t": float, "x_norm": float, "faces": [{"x", "y", "w", "h", "active"}]}`
     usando:
-    1. YuNet (cv2.FaceDetectorYN) si el modelo ONNX está disponible en assets/models/,
+    1. YuNet (cv2.FaceDetectorYN) + puntuación de hablante activo (movimiento labial + área + continuidad),
     2. Haar Cascade si se ejecuta en OpenCV 4.x,
-    3. Mapa de actividad del hablante (movimiento inter-cuadro + densidad de bordes en zona de cabeza/torso)
-       compatible nativamente con OpenCV 5.0.
+    3. Mapa de actividad del hablante (movimiento inter-cuadro + densidad de bordes en zona de cabeza/torso).
     """
     try:
         import cv2
         import numpy as np
     except ImportError:
-        return [(0.0, 0.5)]
+        return [{"t": 0.0, "x_norm": 0.5, "faces": []}]
 
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
-        return [(0.0, 0.5)]
+        return [{"t": 0.0, "x_norm": 0.5, "faces": []}]
 
     small_w = 480
     scale = small_w / float(info.width)
@@ -98,9 +177,10 @@ def _detect_speaker_centers_opencv(
         if Path(cascade_path).exists():
             face_cascade = cv2.CascadeClassifier(cascade_path)
 
-    detections: List[Tuple[float, float]] = []
+    samples: List[dict] = []
     t = start_sec
-    last_x_norm = 0.5
+    last_x_norm: Optional[float] = None
+    prev_gray = None
     prev_roi_gray = None
 
     while t <= end_sec:
@@ -112,14 +192,39 @@ def _detect_speaker_centers_opencv(
         small_frame = cv2.resize(frame, (small_w, small_h))
         gray = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
         found_face = False
+        frame_faces: List[dict] = []
 
-        # 1. YuNet (OpenCV 4/5)
+        # 1. YuNet (OpenCV 4/5) con selección de hablante activo
         if yunet_detector is not None:
             _, faces = yunet_detector.detect(small_frame)
             if faces is not None and len(faces) > 0:
-                best = max(faces, key=lambda f: f[2] * f[3])
-                last_x_norm = float((best[0] + best[2] / 2.0) / small_w)
+                norm_boxes = [
+                    (
+                        max(0.0, float(f[0]) / small_w),
+                        max(0.0, float(f[1]) / small_h),
+                        min(1.0, float(f[2]) / small_w),
+                        min(1.0, float(f[3]) / small_h),
+                    )
+                    for f in faces
+                ]
+                motions = [
+                    _mouth_motion_score(f, gray, prev_gray, small_w, small_h) if prev_gray is not None else 0.0
+                    for f in faces
+                ]
+                active_idx = select_active_face_index(norm_boxes, motions, last_x_norm)
+                bx, _, bw, _ = norm_boxes[active_idx]
+                last_x_norm = float(bx + bw / 2.0)
                 found_face = True
+                for i, (fx, fy, fw, fh) in enumerate(norm_boxes):
+                    frame_faces.append(
+                        {
+                            "x": round(fx, 4),
+                            "y": round(fy, 4),
+                            "w": round(fw, 4),
+                            "h": round(fh, 4),
+                            "active": i == active_idx,
+                        }
+                    )
 
         # 2. Haar Cascade (OpenCV 4)
         if not found_face and face_cascade is not None:
@@ -130,9 +235,33 @@ def _detect_speaker_centers_opencv(
                 minSize=(int(small_h * 0.10), int(small_h * 0.10)),
             )
             if len(faces) > 0:
-                best = max(faces, key=lambda r: r[2] * r[3])
-                last_x_norm = float((best[0] + best[2] / 2.0) / small_w)
+                norm_boxes = [
+                    (
+                        max(0.0, float(r[0]) / small_w),
+                        max(0.0, float(r[1]) / small_h),
+                        min(1.0, float(r[2]) / small_w),
+                        min(1.0, float(r[3]) / small_h),
+                    )
+                    for r in faces
+                ]
+                motions = [
+                    _mouth_motion_score(r, gray, prev_gray, small_w, small_h) if prev_gray is not None else 0.0
+                    for r in faces
+                ]
+                active_idx = select_active_face_index(norm_boxes, motions, last_x_norm)
+                bx, _, bw, _ = norm_boxes[active_idx]
+                last_x_norm = float(bx + bw / 2.0)
                 found_face = True
+                for i, (fx, fy, fw, fh) in enumerate(norm_boxes):
+                    frame_faces.append(
+                        {
+                            "x": round(fx, 4),
+                            "y": round(fy, 4),
+                            "w": round(fw, 4),
+                            "h": round(fh, 4),
+                            "active": i == active_idx,
+                        }
+                    )
 
         # 3. Saliencia + Movimiento del hablante activo en la franja superior/media (Y: 12% a 78%)
         if not found_face:
@@ -147,7 +276,6 @@ def _detect_speaker_centers_opencv(
 
             prev_roi_gray = roi.copy()
             col_energy = np.mean(activity_map, axis=0)
-            # Suavizar energía horizontal con ventana del ancho de un recorte 9:16
             win_w = max(15, int(small_h * (9.0 / 16.0) * 0.5))
             kernel = np.ones(win_w, dtype=np.float32) / win_w
             smooth_energy = np.convolve(col_energy, kernel, mode="same")
@@ -158,11 +286,37 @@ def _detect_speaker_centers_opencv(
                 best_x = int(np.argmax(smooth_energy))
                 last_x_norm = float(best_x / small_w)
 
-        detections.append((round(t - start_sec, 2), round(max(0.0, min(1.0, last_x_norm)), 4)))
+        prev_gray = gray
+        current_x = 0.5 if last_x_norm is None else max(0.0, min(1.0, last_x_norm))
+        samples.append({"t": round(t - start_sec, 2), "x_norm": round(current_x, 4), "faces": frame_faces})
         t += sample_interval
 
     cap.release()
-    return detections if detections else [(0.0, 0.5)]
+    return samples if samples else [{"t": 0.0, "x_norm": 0.5, "faces": []}]
+
+
+def _detect_speaker_centers_opencv(
+    video_path: Path,
+    start_sec: float,
+    end_sec: float,
+    info: VideoInfo,
+    sample_interval: float = 0.4,
+) -> List[Tuple[float, float]]:
+    """Envoltorio compatible que devuelve solo `(t_rel, x_norm)`."""
+    samples = _detect_speaker_samples_opencv(video_path, start_sec, end_sec, info, sample_interval=sample_interval)
+    return [(s["t"], s["x_norm"]) for s in samples]
+
+
+def _median_filter_detections(detections: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    """Filtro de mediana de 3 muestras para eliminar falsos positivos aislados de 1 solo fotograma."""
+    if len(detections) < 3:
+        return list(detections)
+    filtered: List[Tuple[float, float]] = [detections[0]]
+    for i in range(1, len(detections) - 1):
+        med = sorted((detections[i - 1][1], detections[i][1], detections[i + 1][1]))[1]
+        filtered.append((detections[i][0], med))
+    filtered.append(detections[-1])
+    return filtered
 
 
 def _smooth_camera_keyframes(
@@ -170,33 +324,114 @@ def _smooth_camera_keyframes(
     crop_w: int,
     src_w: int,
     deadband_ratio: float = 0.08,
+    max_keyframes: int = 64,
 ) -> List[Tuple[float, int]]:
     """
-    Suaviza las detecciones aplicando histéresis (deadband) para evitar temblores
-    y devuelve keyframes (t_rel, x_px) acotados dentro de [0, src_w - crop_w].
+    Suaviza las detecciones aplicando rechazo de picos (mediana de 3) e histéresis (deadband)
+    para evitar temblores y devuelve keyframes (t_rel, x_px) acotados en [0, src_w - crop_w].
+    Si excede `max_keyframes`, simplifica conservando los cambios de cámara más importantes
+    a lo largo de todo el clip en lugar de truncar el final.
     """
     max_x = max(0, src_w - crop_w)
     if not detections or max_x == 0:
         return [(0.0, max_x // 2)]
 
+    cleaned = _median_filter_detections(detections)
     smoothed_norms: List[Tuple[float, float]] = []
-    anchor_norm = detections[0][1]
+    anchor_norm = cleaned[0][1]
     smoothed_norms.append((0.0, anchor_norm))
 
-    for t, norm_x in detections[1:]:
-        if abs(norm_x - anchor_norm) > deadband_ratio:
-            anchor_norm = 0.45 * anchor_norm + 0.55 * norm_x
+    speaker_jump_threshold = 0.20
+    for t, norm_x in cleaned[1:]:
+        delta = abs(norm_x - anchor_norm)
+        if delta > speaker_jump_threshold:
+            # Cambio claro de hablante: centrar 100% sobre el nuevo hablante sin cortar rostros a la mitad
+            anchor_norm = norm_x
+            smoothed_norms.append((t, anchor_norm))
+        elif delta > deadband_ratio:
+            anchor_norm = 0.30 * anchor_norm + 0.70 * norm_x
             smoothed_norms.append((t, anchor_norm))
 
     keyframes: List[Tuple[float, int]] = []
-    min_time_gap = 1.2
+    min_time_gap = 0.55
+    min_px_delta = max(14, int(round(src_w * 0.01)))
     for t, norm_x in smoothed_norms:
         target_x = int(round(norm_x * src_w - crop_w / 2.0))
         target_x = max(0, min(max_x, target_x))
-        if not keyframes or (t - keyframes[-1][0] >= min_time_gap and abs(target_x - keyframes[-1][1]) > 18):
+        if not keyframes or (t - keyframes[-1][0] >= min_time_gap and abs(target_x - keyframes[-1][1]) > min_px_delta):
             keyframes.append((round(t, 2), target_x))
 
-    return keyframes[:16]
+    # Simplificación uniforme si el clip es muy largo: preserva los saltos de mayor amplitud sin congelar el final
+    while len(keyframes) > max_keyframes and len(keyframes) > 2:
+        drop_idx = min(
+            range(1, len(keyframes) - 1),
+            key=lambda i: abs(keyframes[i][1] - keyframes[i - 1][1]) + abs(keyframes[i + 1][1] - keyframes[i][1]),
+        )
+        keyframes.pop(drop_idx)
+
+    return keyframes
+
+
+def evaluate_camera_x(keyframes: List[Tuple[float, int]], t_rel: float, pan_dur: float = 0.45) -> float:
+    """Evalúa la posición X de la cámara en `t_rel`, exactamente igual que `_build_piecewise_x_expr`."""
+    if not keyframes:
+        return 0.0
+    if len(keyframes) == 1 or t_rel <= keyframes[0][0]:
+        return float(keyframes[0][1])
+    for i in range(len(keyframes) - 1):
+        t0, x0 = keyframes[i]
+        t1, x1 = keyframes[i + 1]
+        if t_rel < t1:
+            pan_start = max(t0, round(t1 - pan_dur, 2))
+            if t_rel < pan_start or pan_start >= t1 or x0 == x1:
+                return float(x0)
+            return float(x0) + (x1 - x0) * ((t_rel - pan_start) / (t1 - pan_start))
+    return float(keyframes[-1][1])
+
+
+def track_speaker_camera(
+    video_path: Path,
+    start_sec: float,
+    end_sec: float,
+    target_w: int = 1080,
+    target_h: int = 1920,
+    sample_interval: float = 0.4,
+) -> dict:
+    """
+    Calcula la trayectoria de cámara `smart_crop` + rostros detectados para un segmento.
+    Reutilizado tanto por el render FFmpeg como por la vista previa en vivo (`/api/track`).
+    """
+    info = get_video_info(video_path)
+    s0 = max(0.0, float(start_sec))
+    s1 = min(info.duration, float(end_sec)) if end_sec > s0 else info.duration
+    target_aspect = target_w / float(target_h)
+    crop_w = int(round(info.height * target_aspect))
+    crop_w = min(info.width, max(2, crop_w - (crop_w % 2)))
+
+    samples = _detect_speaker_samples_opencv(video_path, s0, s1, info, sample_interval=sample_interval)
+    detections = [(s["t"], s["x_norm"]) for s in samples]
+    keyframes = _smooth_camera_keyframes(detections, crop_w=crop_w, src_w=info.width)
+
+    return {
+        "start": round(s0, 3),
+        "end": round(s1, 3),
+        "src_width": info.width,
+        "src_height": info.height,
+        "target_width": target_w,
+        "target_height": target_h,
+        "crop_width": crop_w,
+        "crop_height": info.height,
+        "pan_duration": 0.45,
+        "keyframes": [
+            {
+                "t": t,
+                "x": x,
+                "x_norm": round((x + crop_w / 2.0) / max(1, info.width), 4),
+            }
+            for t, x in keyframes
+        ],
+        "samples": samples,
+    }
 
 
 def _build_piecewise_x_expr(keyframes: List[Tuple[float, int]]) -> str:

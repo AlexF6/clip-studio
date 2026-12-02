@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-from typing import List
+from typing import List, Optional, Set
 
 from clipper.models import HighlightCandidate, TranscriptResult
 
-HOOK_KEYWORDS_ES = {
+HOOK_KEYWORDS_ES: Set[str] = {
     "secreto",
     "error",
     "importante",
@@ -20,7 +20,6 @@ HOOK_KEYWORDS_ES = {
     "consejo",
     "truco",
     "cómo",
-    "por qué",
     "nadie",
     "mejor",
     "peor",
@@ -36,7 +35,66 @@ HOOK_KEYWORDS_ES = {
     "fracaso",
     "aprender",
     "rápido",
+    "gratis",
+    "privado",
 }
+
+HOOK_KEYWORDS_EN: Set[str] = {
+    "secret",
+    "mistake",
+    "important",
+    "never",
+    "always",
+    "truth",
+    "problem",
+    "solution",
+    "money",
+    "key",
+    "incredible",
+    "insane",
+    "tip",
+    "trick",
+    "nobody",
+    "best",
+    "worst",
+    "stop",
+    "wait",
+    "example",
+    "step",
+    "strategy",
+    "future",
+    "ai",
+    "gpu",
+    "local",
+    "private",
+    "faster",
+    "free",
+    "zero",
+    "success",
+    "fail",
+    "learn",
+}
+
+HOOK_PHRASES_ES = ("por qué", "nadie te cuenta", "el error", "la clave", "sin pagar")
+HOOK_PHRASES_EN = ("why ", "nobody tells", "biggest mistake", "best part", "stop paying", "here is the secret")
+
+
+def get_hook_keywords(language: Optional[str]) -> Set[str]:
+    lang = (language or "").lower().strip()
+    if lang.startswith("en"):
+        return HOOK_KEYWORDS_EN
+    if lang.startswith("es"):
+        return HOOK_KEYWORDS_ES
+    return HOOK_KEYWORDS_ES | HOOK_KEYWORDS_EN
+
+
+def get_hook_phrases(language: Optional[str]) -> tuple[str, ...]:
+    lang = (language or "").lower().strip()
+    if lang.startswith("en"):
+        return HOOK_PHRASES_EN
+    if lang.startswith("es"):
+        return HOOK_PHRASES_ES
+    return HOOK_PHRASES_ES + HOOK_PHRASES_EN
 
 
 def format_timestamp(seconds: float) -> str:
@@ -114,6 +172,8 @@ def find_best_highlights(
     candidates: List[HighlightCandidate] = []
     segs = transcript.segments
     n = len(segs)
+    hook_keywords = get_hook_keywords(transcript.language)
+    hook_phrases = get_hook_phrases(transcript.language)
 
     for i in range(n):
         start_t = segs[i].start
@@ -132,7 +192,8 @@ def find_best_highlights(
                 break
 
             full_text = " ".join(combined_text_parts)
-            words_lower = re.findall(r"\w+", full_text.lower())
+            full_lower = full_text.lower()
+            words_lower = re.findall(r"\w+", full_lower)
 
             score = 0.0
             reasons: List[str] = []
@@ -155,11 +216,14 @@ def find_best_highlights(
                 score += min(2.0, ex_marks * 1.0)
                 reasons.append("Tono enfático")
 
-            # 3. Palabras clave de alto impacto
-            matched_kw = HOOK_KEYWORDS_ES.intersection(words_lower)
-            if matched_kw:
-                score += min(3.5, len(matched_kw) * 1.1)
-                reasons.append(f"Palabras clave ({', '.join(list(matched_kw)[:3])})")
+            # 3. Palabras y frases clave de alto impacto (ES / EN)
+            matched_kw = sorted(hook_keywords.intersection(words_lower))
+            matched_phrases = [p.strip() for p in hook_phrases if p in full_lower]
+            hits = len(matched_kw) + len(matched_phrases)
+            if hits:
+                score += min(3.5, hits * 1.1)
+                preview_hits = (matched_kw + matched_phrases)[:3]
+                reasons.append(f"Palabras clave ({', '.join(preview_hits)})")
 
             # 4. Números o listas en el segmento
             if re.search(r"\b\d+\b", full_text):

@@ -1,0 +1,14 @@
+# Motores de transcripción (copia este archivo a engines.yaml o usa variables de entorno).
+#   auto: GPU si whisper.cpp está disponible, si no CPU (faster-whisper)
+#   gpu:  solo GPU · cpu: solo faster-whisper
+# Variables de entorno opcionales:
+#   CLIPS_DEFAULT_ENGINE, CLIPS_WHISPER_EXE, CLIPS_WHISPER_MODELS_DIR, CLIPS_WHISPER_GPU_NAME
+default_engine: auto
+
+whisper_cpp:
+  exe: /path/to/whisper-cli
+  models_dir: /path/to/whisper-models
+  gpu_name: Vulkan GPU
+  threads: 8
+  # DTW marca cada palabra ~240 ms tarde respecto a faster-whisper; se corrige restando este valor
+  dtw_offset: 0.24

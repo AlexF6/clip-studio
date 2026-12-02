@@ -7,6 +7,7 @@ engines.yaml; si no está configurado o falla, transcriber.py vuelve a faster-wh
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import urllib.request
@@ -45,19 +46,21 @@ class WhisperCppConfig:
 
 
 def load_config() -> Optional[WhisperCppConfig]:
-    if not CONFIG_PATH.exists():
-        return None
-    data = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
+    data: dict = {}
+    if CONFIG_PATH.exists():
+        data = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
     wc = data.get("whisper_cpp") or {}
-    if not wc.get("exe"):
+    exe_str = os.environ.get("CLIPS_WHISPER_EXE") or wc.get("exe")
+    if not exe_str:
         return None
+    models_str = os.environ.get("CLIPS_WHISPER_MODELS_DIR") or wc.get("models_dir") or str(Path(exe_str).parent)
     return WhisperCppConfig(
-        exe=Path(wc["exe"]),
-        models_dir=Path(wc.get("models_dir") or Path(wc["exe"]).parent),
+        exe=Path(exe_str),
+        models_dir=Path(models_str),
         dtw_offset=float(wc.get("dtw_offset", 0.24)),
         threads=int(wc.get("threads", 8)),
-        gpu_name=str(wc.get("gpu_name", "GPU")),
-        default_engine=str(data.get("default_engine", "auto")),
+        gpu_name=str(os.environ.get("CLIPS_WHISPER_GPU_NAME") or wc.get("gpu_name", "GPU")),
+        default_engine=str(os.environ.get("CLIPS_DEFAULT_ENGINE") or data.get("default_engine", "auto")),
     )
 
 
