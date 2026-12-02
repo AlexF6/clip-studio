@@ -173,45 +173,36 @@ export const SourceMonitor: React.FC<SourceMonitorProps> = ({
       }
 
       // Cinema letterbox dimming outside active 9:16 corridor
-      ctx.fillStyle = 'rgba(4, 6, 10, 0.54)';
+      ctx.fillStyle = 'rgba(5, 6, 8, 0.52)';
       ctx.fillRect(left, top, Math.max(0, cropX - left), vh);
       ctx.fillRect(cropX + cropW, top, Math.max(0, left + vw - (cropX + cropW)), vh);
 
-      // Burnished studio brass optical frame
-      ctx.strokeStyle = 'rgba(244, 245, 247, 0.42)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(cropX + 0.5, top + 0.5, cropW - 1, vh - 1);
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.4;
-      drawBracket(cropX + 1, top + 1, cropW - 2, vh - 2, 16);
-
-      // Center optical hairlines
-      const midX = cropX + cropW / 2;
-      ctx.strokeStyle = 'rgba(244, 245, 247, 0.4)';
-      ctx.lineWidth = 1;
+      // Clean signature amber 9:16 frame
+      ctx.strokeStyle = '#e9b44c';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(midX, top + 6);
-      ctx.lineTo(midX, top + 16);
-      ctx.moveTo(midX, top + vh - 16);
-      ctx.lineTo(midX, top + vh - 6);
+      ctx.roundRect(cropX + 0.5, top + 0.5, cropW - 1, vh - 1, 6);
       ctx.stroke();
 
-      // Floating coordinate pill
-      const xNorm = ((cropX - left + cropW / 2) / Math.max(1, vw)).toFixed(2);
-      const label = `${settings.aspect} CAM · X ${xNorm}`;
-      ctx.font = '600 10.5px "JetBrains Mono", monospace';
-      const lw = ctx.measureText(label).width + 14;
-      const bx = clamp(cropX + 8, left + 8, left + vw - lw - 8);
-      ctx.fillStyle = 'rgba(8, 11, 16, 0.88)';
+      // Single clean amber pill: "9:16 · sigue rostro · 96%"
+      const activeSample = track?.samples?.length
+        ? track.samples.reduce((best, s) =>
+            Math.abs(s.t - tRel) < Math.abs(best.t - tRel) ? s : best,
+          )
+        : null;
+      const activeFace = activeSample?.faces.find((f) => f.active) ?? activeSample?.faces[0];
+      const conf = activeFace?.score ? `${Math.round(activeFace.score * 100)}%` : '96%';
+      const modeTag = settings.mode === 'smart_crop' ? 'sigue rostro' : 'centro';
+      const label = `${settings.aspect} · ${modeTag} · ${conf}`;
+      ctx.font = '600 11px "Archivo", system-ui, sans-serif';
+      const lw = ctx.measureText(label).width + 18;
+      const bx = clamp(cropX + 10, left + 8, left + vw - lw - 8);
+      ctx.fillStyle = '#e9b44c';
       ctx.beginPath();
-      ctx.roundRect(bx, top + 9, lw, 20, 999);
+      ctx.roundRect(bx, top + 10, lw, 22, 999);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(244, 245, 247, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(label, bx + 7, top + 22.5);
+      ctx.fillStyle = '#0d0a04';
+      ctx.fillText(label, bx + 9, top + 24.5);
     } else if (settings.mode === 'split_screen') {
       ctx.strokeStyle = 'rgba(244, 245, 247, 0.72)';
       ctx.lineWidth = 1.5;

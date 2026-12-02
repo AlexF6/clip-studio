@@ -1,25 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignLeft,
   ArrowUpDown,
   BookOpen,
   Check,
   Clapperboard,
   Copy as CopyIcon,
+  Disc,
   Download,
   Edit3,
   Eye,
   EyeOff,
-  Film,
-  Flame,
+  LayoutGrid,
   Play,
   RotateCcw,
   ScanFace,
-  SlidersHorizontal,
+  Scissors,
   Sparkles,
-  Terminal,
   Trash2,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   computeTrack,
@@ -33,8 +34,6 @@ import {
   queueLocalRender,
   saveCorrections,
 } from './adapters/studioAdapter';
-import { AudioSpectrum } from './components/AudioSpectrum';
-import { CameraTelemetryStrip } from './components/CameraTelemetryStrip';
 import { DictionaryModal } from './components/DictionaryModal';
 import { EditorialShowcase } from './components/EditorialShowcase';
 import { SourceMonitor } from './components/SourceMonitor';
@@ -132,9 +131,10 @@ export const App: React.FC = () => {
   );
   const copy = COPY[locale];
 
-  const [tab, setTab] = useState<'editor' | 'exports'>('editor');
-  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
-  const [drawerTab, setDrawerTab] = useState<'style' | 'transcript' | 'highlights' | 'cli'>('style');
+  const [activeTool, setActiveTool] = useState<'framing' | 'style' | 'highlights' | 'transcript' | 'exports' | null>(null);
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [controlsIdle, setControlsIdle] = useState<boolean>(false);
+  const idleTimerRef = useRef<number | null>(null);
   const [caps, setCaps] = useState<SystemCapabilities>({
     runtime: 'browser-demo',
     gpuAvailable: false,
@@ -203,7 +203,6 @@ export const App: React.FC = () => {
   const outputCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambilightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambilightFrameRef = useRef(0);
-  const masterChassisRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSegRowRef = useRef<HTMLDivElement | null>(null);
   const toastIdRef = useRef(1);
@@ -586,7 +585,7 @@ export const App: React.FC = () => {
         playCutRange();
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        snapRangeToSentences();
+        setFocusMode((v) => !v);
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         seekTo(currentTime - (e.shiftKey ? 2 : 0.25));
@@ -594,7 +593,8 @@ export const App: React.FC = () => {
         e.preventDefault();
         seekTo(currentTime + (e.shiftKey ? 2 : 0.25));
       } else if (e.key === 'Escape') {
-        setDrawerOpen(false);
+        setActiveTool(null);
+        setFocusMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -874,7 +874,7 @@ export const App: React.FC = () => {
         'success',
         {
           label: copy.exportsTab,
-          onClick: () => setTab('exports'),
+          onClick: () => setActiveTool('exports'),
         },
       );
     } catch (err) {
@@ -911,44 +911,27 @@ export const App: React.FC = () => {
 
   const outsideCut = currentTime < start - 0.05 || currentTime > end + 0.05;
 
-  const openDrawer = (target: 'style' | 'transcript' | 'highlights' | 'cli') => {
-    if (drawerOpen && drawerTab === target) {
-      setDrawerOpen(false);
-    } else {
-      setDrawerTab(target);
-      setDrawerOpen(true);
-    }
-  };
+  // Auto-hide timeline controls after 2s of mouse inactivity while playing
+  useEffect(() => {
+    const resetIdle = () => {
+      setControlsIdle(false);
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+      if (playing) {
+        idleTimerRef.current = window.setTimeout(() => setControlsIdle(true), 2000);
+      }
+    };
+    resetIdle();
+    window.addEventListener('pointermove', resetIdle, { passive: true });
+    window.addEventListener('keydown', resetIdle);
+    return () => {
+      window.removeEventListener('pointermove', resetIdle);
+      window.removeEventListener('keydown', resetIdle);
+      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
+    };
+  }, [playing]);
 
-  const aspectBezelClass =
-    settings.aspect === '4:5' ? 'is-4-5' : settings.aspect === '1:1' ? 'is-1-1' : '';
-
-  const engineTelemetry =
-    track?.engine === 'yunet-onnx-web'
-      ? `YuNet ONNX · ${track.inference_ms ?? 0}ms · ${track.keyframes.length} kf`
-      : track?.engine === 'yunet-opencv'
-        ? `YuNet OpenCV · ${track.keyframes.length} kf`
-        : 'YuNet Ready';
-
-  const handleMasterPointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const el = masterChassisRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
-    const py = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
-    el.style.setProperty('--tilt-y', `${(px * 11).toFixed(2)}deg`);
-    el.style.setProperty('--tilt-x', `${(-py * 9).toFixed(2)}deg`);
-    el.style.setProperty('--glare-x', `${((px + 0.5) * 100).toFixed(1)}%`);
-    el.style.setProperty('--glare-y', `${((py + 0.5) * 100).toFixed(1)}%`);
-  };
-
-  const handleMasterPointerLeave = () => {
-    const el = masterChassisRef.current;
-    if (!el) return;
-    el.style.setProperty('--tilt-y', '0deg');
-    el.style.setProperty('--tilt-x', '0deg');
-    el.style.setProperty('--glare-x', '50%');
-    el.style.setProperty('--glare-y', '18%');
+  const toggleTool = (tool: 'framing' | 'style' | 'highlights' | 'transcript' | 'exports') => {
+    setActiveTool((cur) => (cur === tool ? null : tool));
   };
 
   const handleLaunchShowcasePreset = (opts: {
@@ -957,7 +940,7 @@ export const App: React.FC = () => {
     style: string;
     runYunet?: boolean;
   }) => {
-    setTab('editor');
+    setFocusMode(false);
     setActiveVideoId(opts.videoId);
     window.setTimeout(() => {
       setSettings((s) => ({ ...s, mode: opts.mode, style: opts.style }));
@@ -971,13 +954,22 @@ export const App: React.FC = () => {
     }
   };
 
+  const aspectCardClass =
+    settings.aspect === '4:5' ? 'is-4-5' : settings.aspect === '1:1' ? 'is-1-1' : '';
+
+  const shortSceneLabel = (v: VideoItem) => {
+    if (v.id === 'demo-podcast') return 'Podcast';
+    if (v.id === 'demo-creator') return 'Creator';
+    if (v.id === 'demo-tutorial') return 'Tutorial';
+    return v.title.slice(0, 14);
+  };
+
+  const es = locale === 'es';
+  const presetLabel = activePreset.name.charAt(0).toUpperCase() + activePreset.name.slice(1);
+
   return (
-    <div className="cinema-shell">
-      {/* Dynamic Video-Reactive Ambilight Backdrop + Optical Calibration Grid + Film Grain */}
+    <div className={`studio-root ${focusMode ? 'is-focus' : ''}`}>
       <canvas ref={ambilightCanvasRef} width={48} height={27} className="ambilight-layer" aria-hidden="true" />
-      <div className="ambilight-vignette" aria-hidden="true" />
-      <div className="studio-grid-veil" aria-hidden="true" />
-      <div className="film-grain-veil" aria-hidden="true" />
 
       {exporting && (
         <div className="global-export-bar" role="progressbar" aria-valuenow={Math.round(exportProgress * 100)}>
@@ -985,118 +977,90 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Glass Cinema Header */}
-      <header className="cinema-nav">
-        <div className="brand-lockup">
-          <span className="brand-aperture" aria-hidden="true" />
-          <span className="brand-title">{copy.appName}</span>
-          <span className="brand-status">
-            <span className="status-pulse" />
-            {caps.runtime === 'local-api'
-              ? `${copy.localModeBadge}${caps.gpuName ? ` · ${caps.gpuName}` : ''}`
-              : copy.demoModeBadge}
-          </span>
-        </div>
+      {focusMode && (
+        <button
+          type="button"
+          className="focus-exit-pill"
+          style={{ opacity: controlsIdle ? 0.18 : 1 }}
+          onClick={() => setFocusMode(false)}
+        >
+          <span>{es ? 'Salir modo foco' : 'Exit focus'}</span>
+          <kbd>F</kbd>
+        </button>
+      )}
 
-        {/* Inline Swiss-Editorial Reel Index Switcher + Drag/Drop Video Upload */}
-        <div className="reel-strip" role="tablist" aria-label="Demo reels">
-          {videos.map((v, idx) => (
+      {/* Floating Minimal Top Bar */}
+      <div className="top-shell">
+        <header className="top-bar">
+          <div className="brand-wrap">
+            <span className="brand-cube" aria-hidden="true" />
+            <div className="brand-text">
+              <span className="brand-name">{copy.appName}</span>
+              <span className="brand-sub">
+                {activeVideo.title} · {activeVideo.width}×{activeVideo.height}
+              </span>
+            </div>
+          </div>
+
+          <div className="scene-seg" role="tablist" aria-label="Demo clips">
+            {videos.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                role="tab"
+                aria-selected={v.id === activeVideo.id}
+                className={v.id === activeVideo.id ? 'is-active' : ''}
+                onClick={() => setActiveVideoId(v.id)}
+              >
+                {shortSceneLabel(v)}
+              </button>
+            ))}
             <button
-              key={v.id}
               type="button"
-              role="tab"
-              aria-selected={v.id === activeVideo.id}
-              className={`reel-pill ${v.id === activeVideo.id ? 'is-active' : ''}`}
-              onClick={() => {
-                setTab('editor');
-                setActiveVideoId(v.id);
+              className={dragOverUpload ? 'is-over' : ''}
+              title={copy.uploadHint}
+              aria-label={copy.uploadVideo}
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverUpload(true);
+              }}
+              onDragLeave={() => setDragOverUpload(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverUpload(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f && f.type.startsWith('video/')) handleLoadLocalFile(f);
               }}
             >
-              <span className="reel-idx">{String(idx + 1).padStart(2, '0')}</span>
-              <span>{v.title}</span>
-            </button>
-          ))}
-
-          <button
-            type="button"
-            className={`reel-pill reel-upload ${dragOverUpload ? 'is-over' : ''}`}
-            title={copy.uploadHint}
-            onClick={() => fileInputRef.current?.click()}
-            onDragOver={(e) => {
-              e.preventDefault();
-              setDragOverUpload(true);
-            }}
-            onDragLeave={() => setDragOverUpload(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setDragOverUpload(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f && f.type.startsWith('video/')) handleLoadLocalFile(f);
-            }}
-          >
-            <Upload size={13} />
-            <span>{copy.uploadVideo}</span>
-          </button>
-        </div>
-
-        {/* Right Utility Actions: Experience Story, Screening Room, Language, Export CTA */}
-        <div className="nav-actions">
-          {tab === 'editor' && (
-            <button
-              type="button"
-              className="c-btn sm ghost"
-              onClick={() => {
-                document.getElementById('experience-story')?.scrollIntoView({ behavior: 'smooth' });
-              }}
-            >
-              <Sparkles size={12} />
-              <span>{locale === 'es' ? 'Experiencia' : 'Story'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className={`c-btn sm ${tab === 'exports' ? 'brass' : ''}`}
-            onClick={() => setTab((t) => (t === 'editor' ? 'exports' : 'editor'))}
-          >
-            {tab === 'exports' ? <Clapperboard size={13} /> : <Film size={13} />}
-            <span>{tab === 'exports' ? copy.editorTab : copy.exportsTab}</span>
-            {exportsList.length > 0 && tab === 'editor' && (
-              <span className="count-dot mono">{exportsList.length}</span>
-            )}
-          </button>
-
-          <div className="lang-pill" role="group" aria-label="Language">
-            <button
-              type="button"
-              className={locale === 'en' ? 'is-active' : ''}
-              onClick={() => setLocale('en')}
-            >
-              EN
-            </button>
-            <button
-              type="button"
-              className={locale === 'es' ? 'is-active' : ''}
-              onClick={() => setLocale('es')}
-            >
-              ES
+              <Upload size={13} />
             </button>
           </div>
 
-          <button
-            type="button"
-            className="c-btn brass"
-            disabled={exporting}
-            onClick={handleExportBrowserClip}
-          >
-            <Download size={13} />
-            <span>
+          <div className="top-actions">
+            <button
+              type="button"
+              className="m-btn"
+              onClick={() => setFocusMode((v) => !v)}
+              title={es ? 'Modo foco (F)' : 'Focus mode (F)'}
+            >
+              <span>{es ? 'Modo foco' : 'Focus mode'}</span>
+              <kbd>F</kbd>
+            </button>
+
+            <button
+              type="button"
+              className="m-btn primary"
+              disabled={exporting}
+              onClick={handleExportBrowserClip}
+            >
               {exporting
                 ? `${copy.exportingClip} ${Math.round(exportProgress * 100)}%`
-                : `${copy.exportClip} · ${(end - start).toFixed(1)}s`}
-            </span>
-          </button>
-        </div>
-      </header>
+                : `${es ? 'Exportar clip' : 'Export clip'} · ${(end - start).toFixed(1)} s`}
+            </button>
+          </div>
+        </header>
+      </div>
 
       <input
         ref={fileInputRef}
@@ -1110,495 +1074,277 @@ export const App: React.FC = () => {
         }}
       />
 
-      {tab === 'editor' ? (
-        <main className="cinema-main">
-          {/* Dual-Monitor Spatial Cinema Stage */}
-          <section className="dual-stage">
-            {/* Left: 16:9 Cinema Source Plate + Optical CV Viewfinder */}
-            <div className="source-theater">
-              <div className="plate-meta-bar">
-                <div className="plate-title-group">
-                  <h1 className="plate-heading">{activeVideo.title}</h1>
-                  <span className="plate-telemetry">
-                    <span>
-                      {activeVideo.width}×{activeVideo.height}
-                    </span>
-                    <span>·</span>
-                    <span>{engineTelemetry}</span>
+      {/* Main Studio Stage: Left 5-Icon Rail + Center 16:9 & Timeline + Right Pure 9:16 Preview */}
+      <main className="studio-stage-wrap">
+        {!focusMode && (
+          <div className="tool-rail-col">
+            <nav className="tool-rail" aria-label="Studio tools">
+              <button
+                type="button"
+                className={`rail-btn ${activeTool === 'framing' ? 'is-active' : ''}`}
+                title={es ? 'Encuadre & YuNet ONNX' : 'Framing & YuNet ONNX'}
+                onClick={() => toggleTool('framing')}
+              >
+                <Disc size={16} />
+                {trackingBusy && <span className="rail-dot" />}
+              </button>
+              <button
+                type="button"
+                className={`rail-btn ${activeTool === 'style' ? 'is-active' : ''}`}
+                title={es ? 'Estilo, subtítulos y hook' : 'Captions, style & hook'}
+                onClick={() => toggleTool('style')}
+              >
+                <AlignLeft size={16} />
+              </button>
+              <button
+                type="button"
+                className={`rail-btn ${activeTool === 'highlights' ? 'is-active' : ''}`}
+                title={copy.highlightsTab}
+                onClick={() => toggleTool('highlights')}
+              >
+                <Zap size={16} />
+                {highlights.length > 0 && <span className="rail-dot" />}
+              </button>
+              <button
+                type="button"
+                className={`rail-btn ${activeTool === 'transcript' ? 'is-active' : ''}`}
+                title={copy.transcriptTab}
+                onClick={() => toggleTool('transcript')}
+              >
+                <Scissors size={16} />
+              </button>
+              <button
+                type="button"
+                className={`rail-btn ${activeTool === 'exports' ? 'is-active' : ''}`}
+                title={es ? 'Exports & CLI / .ASS' : 'Exports & CLI / .ASS'}
+                onClick={() => toggleTool('exports')}
+              >
+                <LayoutGrid size={16} />
+                {exportsList.length > 0 && <span className="rail-dot" />}
+              </button>
+            </nav>
+
+            {/* Floating Compact Tool Popover anchored right beside the rail (never covers 9:16 preview) */}
+            {activeTool && (
+              <aside className="tool-popover" role="dialog" aria-label="Tool inspector">
+                <div className="pop-head">
+                  <span className="pop-title">
+                    {activeTool === 'framing' && (es ? 'Encuadre & YuNet ONNX' : 'Framing & YuNet ONNX')}
+                    {activeTool === 'style' && (es ? 'Subtítulos & Hook' : 'Captions & Hook')}
+                    {activeTool === 'highlights' && copy.highlightsTab}
+                    {activeTool === 'transcript' && copy.transcriptTab}
+                    {activeTool === 'exports' && (es ? 'Exports & FFmpeg / .ASS' : 'Exports & FFmpeg / .ASS')}
                   </span>
-                </div>
-
-                <div className="plate-controls">
                   <button
                     type="button"
-                    className={`c-btn sm ${cvHud ? 'live-on' : 'ghost'}`}
-                    onClick={() => setCvHud((v) => !v)}
+                    className="m-btn sm ghost"
+                    onClick={() => setActiveTool(null)}
+                    aria-label="Close"
                   >
-                    {cvHud ? <Eye size={13} /> : <EyeOff size={13} />}
-                    <span>{copy.cvHudLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`c-btn sm ${trackingBusy ? 'live-on' : ''}`}
-                    disabled={trackingBusy || useSynthetic || videoMissing}
-                    onClick={handleRunYunet}
-                    title="Run 228 KB YuNet ONNX face & mouth-motion tracking directly in browser"
-                  >
-                    <ScanFace size={13} />
-                    <span>
-                      {trackingBusy
-                        ? `${copy.runningYunet} ${Math.round(trackProgress * 100)}%`
-                        : copy.runYunet}
-                    </span>
+                    <X size={14} />
                   </button>
                 </div>
-              </div>
 
-              <SourceMonitor
-                videoRef={videoRef}
-                synthCanvasRef={synthCanvasRef}
-                video={activeVideo}
-                useSynthetic={useSynthetic}
-                videoMissing={videoMissing}
-                currentTime={currentTime}
-                playing={playing}
-                start={start}
-                end={end}
-                settings={settings}
-                track={track}
-                cvHud={cvHud}
-                trackingBusy={trackingBusy}
-                trackProgress={trackProgress}
-                onChangeLayout={updateLayout}
-                onEnableSynthetic={() => {
-                  setUseSynthetic(true);
-                  setVideoMissing(false);
-                  setPlaying(true);
-                }}
-                onPickLocalFile={() => fileInputRef.current?.click()}
-                onVideoLoaded={handleVideoLoaded}
-                onVideoError={handleVideoError}
-                onTogglePlay={togglePlay}
-                copy={copy}
-              />
-
-              {/* Live Camera Trajectory Oscilloscope & Neural Telemetry */}
-              <CameraTelemetryStrip
-                track={track}
-                mode={settings.mode}
-                currentTime={currentTime}
-                start={start}
-                end={end}
-                onSeek={seekTo}
-                locale={locale}
-              />
-
-              {/* Contextual Interactive Layout Bar when dragging A/B regions */}
-              {LAYOUT_MODES.has(settings.mode) && (
-                <div className="floating-layout-bar">
-                  <button type="button" className="c-btn sm" onClick={handleDetectFacesForLayout}>
-                    <ScanFace size={12} />
-                    {settings.mode === 'stack' ? copy.detectTwoPeople : copy.detectCamera}
-                  </button>
-
-                  {(settings.mode === 'stack' || settings.mode === 'pip') && (
-                    <button type="button" className="c-btn sm ghost" onClick={handleSwapZones}>
-                      <ArrowUpDown size={12} />
-                      {copy.swapZones}
-                    </button>
-                  )}
-
-                  {settings.mode === 'stack' && (
-                    <label className="inline-ctrl">
-                      <span>{copy.splitRatio}</span>
-                      <input
-                        type="range"
-                        min={0.25}
-                        max={0.75}
-                        step={0.02}
-                        value={settings.layout.split}
-                        onChange={(e) => updateLayout({ split: Number(e.target.value) })}
-                      />
-                      <span className="mono">{Math.round(settings.layout.split * 100)}%</span>
-                    </label>
-                  )}
-
-                  {settings.mode === 'pip' && (
+                <div className="pop-body">
+                  {activeTool === 'framing' && (
                     <>
-                      <label className="inline-ctrl">
-                        <span>{copy.pipSize}</span>
-                        <input
-                          type="range"
-                          min={0.2}
-                          max={0.5}
-                          step={0.02}
-                          value={settings.layout.pip_size}
-                          onChange={(e) => updateLayout({ pip_size: Number(e.target.value) })}
-                        />
-                        <span className="mono">{Math.round(settings.layout.pip_size * 100)}%</span>
-                      </label>
-                      <div className="corner-grid" role="group" aria-label={copy.pipCorner}>
-                        {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            className={`corner-dot ${settings.layout.pip_corner === c ? 'is-active' : ''}`}
-                            aria-label={c}
-                            onClick={() => updateLayout({ pip_corner: c })}
-                          />
-                        ))}
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`m-btn sm ${trackingBusy ? 'live' : 'primary'}`}
+                          style={{ flex: 1 }}
+                          disabled={trackingBusy || useSynthetic || videoMissing}
+                          onClick={handleRunYunet}
+                        >
+                          <ScanFace size={13} />
+                          <span>
+                            {trackingBusy
+                              ? `${Math.round(trackProgress * 100)}%`
+                              : copy.runYunet}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`m-btn sm ${cvHud ? 'live' : ''}`}
+                          onClick={() => setCvHud((v) => !v)}
+                        >
+                          {cvHud ? <Eye size={13} /> : <EyeOff size={13} />}
+                          HUD
+                        </button>
                       </div>
+
+                      <div>
+                        <div className="pop-section-label">{copy.aspectSection}</div>
+                        <div className="pop-seg">
+                          {ASPECT_META.map(({ key }) => (
+                            <button
+                              key={key}
+                              type="button"
+                              className={settings.aspect === key ? 'is-active' : ''}
+                              onClick={() => setSettings((s) => ({ ...s, aspect: key }))}
+                            >
+                              {key}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="pop-section-label">{copy.safeZonesLabel}</div>
+                        <div className="pop-seg">
+                          {(
+                            [
+                              ['off', copy.safeOff],
+                              ['tiktok', 'TikTok'],
+                              ['reels', 'Reels'],
+                              ['shorts', 'Shorts'],
+                            ] as const
+                          ).map(([val, label]) => (
+                            <button
+                              key={val}
+                              type="button"
+                              className={safeZone === val ? 'is-active' : ''}
+                              onClick={() => setSafeZone(val)}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="pop-section-label">{copy.framingSection}</div>
+                        <div className="pop-mode-grid">
+                          {ALL_MODES.map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              className={`pop-mode-btn ${settings.mode === m ? 'is-active' : ''}`}
+                              onClick={() => setSettings((s) => ({ ...s, mode: m }))}
+                            >
+                              <strong>{copy.modeNames[m].title}</strong>
+                              <small>{copy.modeNames[m].short}</small>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {LAYOUT_MODES.has(settings.mode) && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button type="button" className="m-btn sm" onClick={handleDetectFacesForLayout}>
+                              <ScanFace size={12} />
+                              {settings.mode === 'stack' ? copy.detectTwoPeople : copy.detectCamera}
+                            </button>
+                            {(settings.mode === 'stack' || settings.mode === 'pip') && (
+                              <button type="button" className="m-btn sm" onClick={handleSwapZones}>
+                                <ArrowUpDown size={12} />
+                                {copy.swapZones}
+                              </button>
+                            )}
+                            <button type="button" className="m-btn sm ghost" onClick={handleResetLayout}>
+                              <RotateCcw size={12} />
+                            </button>
+                          </div>
+
+                          {settings.mode === 'stack' && (
+                            <label className="field-group">
+                              <span>
+                                {copy.splitRatio}: {Math.round(settings.layout.split * 100)}%
+                              </span>
+                              <input
+                                type="range"
+                                min={0.25}
+                                max={0.75}
+                                step={0.02}
+                                value={settings.layout.split}
+                                onChange={(e) => updateLayout({ split: Number(e.target.value) })}
+                              />
+                            </label>
+                          )}
+
+                          {settings.mode === 'pip' && (
+                            <>
+                              <label className="field-group">
+                                <span>
+                                  {copy.pipSize}: {Math.round(settings.layout.pip_size * 100)}%
+                                </span>
+                                <input
+                                  type="range"
+                                  min={0.2}
+                                  max={0.5}
+                                  step={0.02}
+                                  value={settings.layout.pip_size}
+                                  onChange={(e) => updateLayout({ pip_size: Number(e.target.value) })}
+                                />
+                              </label>
+                              <div className="field-pair">
+                                <div className="field-group">
+                                  <span>{copy.pipCorner}</span>
+                                  <div className="corner-grid">
+                                    {(['tl', 'tr', 'bl', 'br'] as const).map((c) => (
+                                      <button
+                                        key={c}
+                                        type="button"
+                                        className={`corner-dot ${settings.layout.pip_corner === c ? 'is-active' : ''}`}
+                                        onClick={() => updateLayout({ pip_corner: c })}
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
+                                <label className="field-group">
+                                  <span>{copy.pipShape}</span>
+                                  <select
+                                    className="c-input"
+                                    value={settings.layout.pip_shape}
+                                    onChange={(e) =>
+                                      updateLayout({ pip_shape: e.target.value as 'circle' | 'square' })
+                                    }
+                                  >
+                                    <option value="circle">{copy.pipCircle}</option>
+                                    <option value="square">{copy.pipRect}</option>
+                                  </select>
+                                </label>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
 
-                  <div style={{ flex: 1 }} />
-                  <button type="button" className="c-btn sm ghost" onClick={handleResetLayout}>
-                    <RotateCcw size={12} />
-                    {copy.resetZones}
-                  </button>
-                </div>
-              )}
-            </div>
+                  {activeTool === 'style' && (
+                    <>
+                      <div>
+                        <div className="pop-section-label">{copy.captionsSection}</div>
+                        <div className="preset-stack">
+                          {Object.values(presets).map((p) => (
+                            <button
+                              key={p.name}
+                              type="button"
+                              className={`preset-row ${settings.style === p.name ? 'is-active' : ''}`}
+                              onClick={() => setSettings((s) => ({ ...s, style: p.name }))}
+                            >
+                              <span
+                                className="preset-swatch"
+                                style={{
+                                  color: p.highlight_color,
+                                  textShadow: `0 1px 0 ${p.outline_color}`,
+                                }}
+                              >
+                                {p.uppercase ? 'WORD!' : 'Word'}
+                              </span>
+                              <span>
+                                <strong style={{ display: 'block', fontSize: 12, textTransform: 'capitalize' }}>
+                                  {p.name}
+                                </strong>
+                                <small style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{p.description}</small>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-            {/* Spatial Optical Pipeline Bridge (16:9 -> Neural Engine -> 9:16) */}
-            <div className="signal-bridge" aria-hidden="true">
-              <div className={`signal-rail ${playing || trackingBusy ? 'is-live' : ''}`} />
-              <div className={`signal-node ${trackingBusy ? 'is-tracking' : ''}`}>
-                <ScanFace size={15} />
-                <span>{trackingBusy ? `${Math.round(trackProgress * 100)}%` : 'AI'}</span>
-              </div>
-              <div className={`signal-rail ${playing || trackingBusy ? 'is-live' : ''}`} />
-            </div>
-
-            {/* Right: Sculptural Titanium Vertical Master Monitor + Audio Spectrum + Quick Controls */}
-            <aside className="master-theater">
-              <div className="master-tally">
-                <span className={`tally-led ${playing ? 'is-live' : ''}`} />
-                <span>
-                  {playing ? 'ON AIR' : 'STANDBY'} · {settings.aspect} MASTER
-                </span>
-              </div>
-
-              <div className="master-frame-wrap">
-                <div
-                  ref={masterChassisRef}
-                  className="master-chassis is-3d"
-                  onMouseMove={handleMasterPointerMove}
-                  onMouseLeave={handleMasterPointerLeave}
-                >
-                  <div className={`master-bezel ${aspectBezelClass}`}>
-                    <div className="master-glare" aria-hidden="true" />
-                    {settings.aspect === '9:16' && <div className="master-island" aria-hidden="true" />}
-                    <canvas ref={outputCanvasRef} width={540} height={960} />
-                    {outsideCut && <span className="outside-flag">OUTSIDE CUT</span>}
-                  </div>
-                </div>
-
-                <AudioSpectrum
-                  currentTime={currentTime}
-                  duration={duration}
-                  isPlaying={playing}
-                  peaks={wavePeaks}
-                  analyser={null}
-                />
-              </div>
-
-              {/* 1-Click Live Caption Style Switcher */}
-              <div className="quick-preset-row" role="group" aria-label={copy.captionsSection}>
-                {Object.values(presets).map((p) => (
-                  <button
-                    key={p.name}
-                    type="button"
-                    className={`quick-preset-chip ${settings.style === p.name ? 'is-active' : ''}`}
-                    onClick={() => setSettings((s) => ({ ...s, style: p.name }))}
-                  >
-                    <span className="preset-dot" style={{ background: p.highlight_color }} />
-                    <span>{p.name}</span>
-                  </button>
-                ))}
-              </div>
-
-              <div className="master-controls-row">
-                {/* Aspect Ratio Quick Switcher */}
-                <div className="seg-pill" role="group" aria-label={copy.aspectSection}>
-                  {ASPECT_META.map(({ key }) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className={settings.aspect === key ? 'is-active' : ''}
-                      onClick={() => setSettings((s) => ({ ...s, aspect: key }))}
-                    >
-                      {key}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Safe Zone Quick Switcher */}
-                <div className="seg-pill" role="group" aria-label={copy.safeZonesLabel}>
-                  {(
-                    [
-                      ['off', copy.safeOff],
-                      ['tiktok', 'TikTok'],
-                      ['reels', 'Reels'],
-                      ['shorts', 'Shorts'],
-                    ] as const
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      className={safeZone === val ? 'is-active' : ''}
-                      onClick={() => setSafeZone(val)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </aside>
-          </section>
-
-          {/* Unified Floating Bottom Cutting Console */}
-          <section className="console-dock">
-            <div className="console-top-row">
-              {/* All 8 Framing Modes as tactile console keys */}
-              <div className="mode-ribbon" role="group" aria-label={copy.framingSection}>
-                {ALL_MODES.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`mode-key ${settings.mode === m ? 'is-active' : ''}`}
-                    onClick={() => setSettings((s) => ({ ...s, mode: m }))}
-                    title={copy.modeNames[m].short}
-                  >
-                    {copy.modeNames[m].title}
-                  </button>
-                ))}
-              </div>
-
-              {/* Studio Slide-Over Drawer Triggers */}
-              <div className="drawer-triggers">
-                <button
-                  type="button"
-                  className={`drawer-tab ${drawerOpen && drawerTab === 'style' ? 'is-open' : ''}`}
-                  onClick={() => openDrawer('style')}
-                >
-                  <SlidersHorizontal size={12} />
-                  <span>{locale === 'es' ? 'Estilo & Hook' : 'Style & Hook'}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`drawer-tab ${drawerOpen && drawerTab === 'transcript' ? 'is-open' : ''}`}
-                  onClick={() => openDrawer('transcript')}
-                >
-                  <BookOpen size={12} />
-                  <span>{copy.transcriptTab}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`drawer-tab ${drawerOpen && drawerTab === 'highlights' ? 'is-open' : ''}`}
-                  onClick={() => openDrawer('highlights')}
-                >
-                  <Flame size={12} />
-                  <span>{copy.highlightsTab}</span>
-                  {highlights.length > 0 && <span className="count-dot mono">{highlights.length}</span>}
-                </button>
-                <button
-                  type="button"
-                  className={`drawer-tab ${drawerOpen && drawerTab === 'cli' ? 'is-open' : ''}`}
-                  onClick={() => openDrawer('cli')}
-                >
-                  <Terminal size={12} />
-                  <span>{copy.cliTab}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Full-Width Magnetic Waveform & Word-Snap Timeline */}
-            <TimelineDeck
-              duration={duration}
-              currentTime={currentTime}
-              start={start}
-              end={end}
-              playing={playing}
-              loopRange={loopRange}
-              snapWords={snapToWords}
-              wave={wavePeaks}
-              words={allWords}
-              onSeek={seekTo}
-              onTogglePlay={togglePlay}
-              onPlayRange={playCutRange}
-              onChangeRange={setCutRange}
-              onToggleLoop={() => setLoopRange((v) => !v)}
-              onToggleSnap={() => setSnapToWords((v) => !v)}
-              onSnapToSentences={snapRangeToSentences}
-              copy={copy}
-            />
-          </section>
-
-          <EditorialShowcase
-            locale={locale}
-            track={track}
-            activeVideoTitle={activeVideo.title}
-            onLaunchPreset={handleLaunchShowcasePreset}
-            onScrollToStudio={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-          />
-        </main>
-      ) : (
-        /* Exports Screening Room */
-        <main className="exports-theater">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-            <div>
-              <h2 style={{ margin: 0, fontSize: 22, letterSpacing: '-0.02em' }}>{copy.exportsTab}</h2>
-              <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--ink-silver)' }}>
-                {exportsList.length > 0
-                  ? `${exportsList.length} rendered clip(s) ready for screening & download`
-                  : copy.exportsEmptyBody}
-              </p>
-            </div>
-            <button type="button" className="c-btn" onClick={() => setTab('editor')}>
-              <Clapperboard size={14} />
-              {copy.editorTab}
-            </button>
-          </div>
-
-          {exportsList.length === 0 ? (
-            <div className="empty-screening">
-              <strong style={{ display: 'block', color: 'var(--ink-bone)', fontSize: 15, marginBottom: 6 }}>
-                {copy.exportsEmptyTitle}
-              </strong>
-              <div>{copy.exportsEmptyBody}</div>
-            </div>
-          ) : (
-            <div className="exports-grid">
-              {exportsList.map((clip) => (
-                <div key={clip.id} className="export-reel">
-                  <video src={clip.url} controls playsInline />
-                  <div className="export-reel-meta">
-                    <strong style={{ fontSize: 12.5, wordBreak: 'break-all' }}>{clip.name}</strong>
-                    <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                      {clip.aspect} · {clip.mode} · {clip.duration.toFixed(1)}s · {fmtBytes(clip.size)}
-                    </div>
-                    <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                      <a
-                        className="c-btn sm brass"
-                        style={{ flex: 1, textDecoration: 'none' }}
-                        href={clip.url}
-                        download={clip.name}
-                      >
-                        <Download size={12} />
-                        {copy.download}
-                      </a>
-                      <button
-                        type="button"
-                        className="c-btn sm ghost danger"
-                        onClick={() => handleRemoveExport(clip.id)}
-                      >
-                        <Trash2 size={12} />
-                        {copy.deleteClip}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </main>
-      )}
-
-      {/* Slide-Over Glass Studio Drawer */}
-      {drawerOpen && (
-        <>
-          <div className="drawer-scrim" onClick={() => setDrawerOpen(false)} />
-          <aside className="studio-drawer" role="dialog" aria-label="Studio Inspector">
-            <div className="drawer-header">
-              <div className="drawer-nav" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={drawerTab === 'style'}
-                  className={`drawer-tab ${drawerTab === 'style' ? 'is-open' : ''}`}
-                  onClick={() => setDrawerTab('style')}
-                >
-                  <SlidersHorizontal size={12} />
-                  {locale === 'es' ? 'Estilo' : 'Style'}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={drawerTab === 'transcript'}
-                  className={`drawer-tab ${drawerTab === 'transcript' ? 'is-open' : ''}`}
-                  onClick={() => setDrawerTab('transcript')}
-                >
-                  <BookOpen size={12} />
-                  {copy.transcriptTab}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={drawerTab === 'highlights'}
-                  className={`drawer-tab ${drawerTab === 'highlights' ? 'is-open' : ''}`}
-                  onClick={() => setDrawerTab('highlights')}
-                >
-                  <Flame size={12} />
-                  {copy.highlightsTab}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={drawerTab === 'cli'}
-                  className={`drawer-tab ${drawerTab === 'cli' ? 'is-open' : ''}`}
-                  onClick={() => setDrawerTab('cli')}
-                >
-                  <Terminal size={12} />
-                  CLI
-                </button>
-              </div>
-              <button
-                type="button"
-                className="c-btn sm ghost"
-                onClick={() => setDrawerOpen(false)}
-                aria-label="Close drawer"
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="drawer-content">
-              {drawerTab === 'style' && (
-                <>
-                  <div>
-                    <div className="drawer-section-title">{copy.captionsSection}</div>
-                    <div className="preset-stack">
-                      {Object.values(presets).map((p) => (
-                        <button
-                          key={p.name}
-                          type="button"
-                          className={`preset-row ${settings.style === p.name ? 'is-active' : ''}`}
-                          onClick={() => setSettings((s) => ({ ...s, style: p.name }))}
-                        >
-                          <span
-                            className="preset-swatch"
-                            style={{
-                              color: p.highlight_color,
-                              textShadow: `0 1px 0 ${p.outline_color}`,
-                            }}
-                          >
-                            {p.uppercase ? 'WORD!' : 'Word'}
-                          </span>
-                          <span>
-                            <strong style={{ display: 'block', fontSize: 12.5, textTransform: 'capitalize' }}>
-                              {p.name}
-                            </strong>
-                            <small style={{ color: 'var(--ink-silver)', fontSize: 11.5 }}>{p.description}</small>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="drawer-section-title">{copy.overlaysSection}</div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       <label className="field-group">
                         <span>{copy.hookLabel}</span>
                         <input
@@ -1634,7 +1380,7 @@ export const App: React.FC = () => {
                           <input
                             className="c-input"
                             type="text"
-                            placeholder="@channel"
+                            placeholder="@clips.studio"
                             value={settings.watermark}
                             onChange={(e) => setSettings((s) => ({ ...s, watermark: e.target.value }))}
                           />
@@ -1649,330 +1395,323 @@ export const App: React.FC = () => {
                         />
                         {copy.progressBarLabel}
                       </label>
-                    </div>
-                  </div>
-
-                  {LAYOUT_MODES.has(settings.mode) && (
-                    <div>
-                      <div className="drawer-section-title">
-                        {copy.modeNames[settings.mode].title} · {locale === 'es' ? 'Ajustes finos' : 'Fine-Tune'}
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {settings.mode === 'stack' && (
-                          <div className="field-pair">
-                            <label className="field-group">
-                              <span>{copy.topFit}</span>
-                              <select
-                                className="c-input"
-                                value={settings.layout.fit_a}
-                                onChange={(e) => updateLayout({ fit_a: e.target.value as 'cover' | 'fit' })}
-                              >
-                                <option value="cover">{copy.fitCover}</option>
-                                <option value="fit">{copy.fitContain}</option>
-                              </select>
-                            </label>
-                            <label className="field-group">
-                              <span>{copy.bottomFit}</span>
-                              <select
-                                className="c-input"
-                                value={settings.layout.fit_b}
-                                onChange={(e) => updateLayout({ fit_b: e.target.value as 'cover' | 'fit' })}
-                              >
-                                <option value="cover">{copy.fitCover}</option>
-                                <option value="fit">{copy.fitContain}</option>
-                              </select>
-                            </label>
-                          </div>
-                        )}
-
-                        {settings.mode === 'pip' && (
-                          <div className="field-pair">
-                            <label className="field-group">
-                              <span>{copy.pipShape}</span>
-                              <select
-                                className="c-input"
-                                value={settings.layout.pip_shape}
-                                onChange={(e) =>
-                                  updateLayout({ pip_shape: e.target.value as 'circle' | 'square' })
-                                }
-                              >
-                                <option value="circle">{copy.pipCircle}</option>
-                                <option value="square">{copy.pipRect}</option>
-                              </select>
-                            </label>
-                            <label className="field-group">
-                              <span>{copy.pipBg}</span>
-                              <select
-                                className="c-input"
-                                value={settings.layout.fit_b}
-                                onChange={(e) => updateLayout({ fit_b: e.target.value as 'cover' | 'fit' })}
-                              >
-                                <option value="cover">{copy.fitCover}</option>
-                                <option value="fit">{copy.pipBgBlur}</option>
-                              </select>
-                            </label>
-                          </div>
-                        )}
-
-                        {(settings.mode === 'fit_color' || settings.mode === 'stack') && (
-                          <label className="field-group">
-                            <span>{copy.bgColor}</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <input
-                                type="color"
-                                value={settings.layout.bg_color}
-                                onChange={(e) => updateLayout({ bg_color: e.target.value })}
-                                style={{ width: 34, height: 30, padding: 0, border: 0, background: 'transparent' }}
-                              />
-                              <input
-                                className="c-input mono"
-                                type="text"
-                                value={settings.layout.bg_color}
-                                onChange={(e) => updateLayout({ bg_color: e.target.value })}
-                                style={{ flex: 1 }}
-                              />
-                            </div>
-                          </label>
-                        )}
-                      </div>
-                    </div>
+                    </>
                   )}
 
-                  {caps.runtime === 'local-api' && !activeVideo.isLocalUpload && !activeVideo.isDemo && (
-                    <button type="button" className="c-btn" onClick={handleQueueLocalRender}>
-                      <Clapperboard size={13} />
-                      {copy.renderLocal}
-                    </button>
-                  )}
-                </>
-              )}
+                  {activeTool === 'highlights' && (
+                    <>
+                      <button
+                        type="button"
+                        className="m-btn primary"
+                        disabled={!transcript}
+                        onClick={() => {
+                          if (!transcript) return;
+                          setHighlights(
+                            findBestHighlights(
+                              transcript,
+                              4,
+                              Math.min(3.5, Math.max(2, duration * 0.3)),
+                              58,
+                            ),
+                          );
+                        }}
+                      >
+                        <Sparkles size={13} />
+                        {copy.findHighlights}
+                      </button>
 
-              {drawerTab === 'transcript' && (
-                <>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input
-                      type="text"
-                      className="c-input"
-                      style={{ flex: '1 1 180px' }}
-                      placeholder={copy.searchTranscript}
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                    />
-                    <button type="button" className="c-btn sm" onClick={() => setShowDict(true)}>
-                      <BookOpen size={12} />
-                      {copy.dictionary} ({Object.keys(corrections).length})
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>{copy.transcriptTip}</span>
-                    <label className="check-label" style={{ fontSize: 11.5 }}>
-                      <input
-                        type="checkbox"
-                        checked={followPlayhead}
-                        onChange={(e) => setFollowPlayhead(e.target.checked)}
-                      />
-                      {copy.followPlayhead}
-                    </label>
-                  </div>
-
-                  {filteredSegments.length > 0 ? (
-                    <div className="seg-list">
-                      {filteredSegments.map((seg) => {
-                        const isCurrent = seg.id === activeSegId;
-                        const inRange = seg.end > start + 0.05 && seg.start < end - 0.05;
-                        const isEditing = editingSegId === seg.id;
-
-                        return (
-                          <div
-                            key={seg.id}
-                            ref={isCurrent ? activeSegRowRef : undefined}
-                            className={`seg-item ${inRange ? 'in-range' : ''} ${isCurrent ? 'is-current' : ''}`}
-                            onClick={(e) => {
-                              if (isEditing) return;
-                              if (e.shiftKey) {
-                                setCutRange(Math.min(start, seg.start), Math.max(end, seg.end));
-                              } else {
-                                seekTo(seg.start);
-                              }
-                            }}
-                            onDoubleClick={() => {
-                              setEditingSegId(seg.id);
-                              setEditingText(seg.text);
-                            }}
-                          >
-                            <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                              {fmtTime(seg.start)}
+                      {highlights.map((hl, idx) => (
+                        <div key={`${hl.start}-${idx}`} className="hl-item">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                            <strong style={{ fontSize: 12.5 }}>{hl.hook_suggestion}</strong>
+                            <span className="mono" style={{ fontSize: 11, color: 'var(--live)' }}>
+                              {hl.score.toFixed(1)}
                             </span>
-                            {isEditing ? (
-                              <form
-                                style={{ display: 'flex', gap: 6 }}
-                                onClick={(e) => e.stopPropagation()}
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  handleSaveSegmentEdit(seg.id);
-                                }}
-                              >
-                                <input
-                                  className="c-input"
-                                  style={{ flex: 1, padding: '4px 8px' }}
-                                  value={editingText}
-                                  autoFocus
-                                  onChange={(e) => setEditingText(e.target.value)}
-                                />
-                                <button type="submit" className="c-btn sm brass">
-                                  {copy.save}
-                                </button>
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>{hl.preview_text}</div>
+                          <div className="hl-tags">
+                            {hl.reasons.map((r) => (
+                              <span key={r} className="hl-tag">
+                                {r}
+                              </span>
+                            ))}
+                          </div>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="m-btn sm"
+                              onClick={() => {
+                                setCutRange(hl.start, hl.end);
+                                setLoopRange(true);
+                                seekTo(hl.start);
+                              }}
+                            >
+                              <Play size={11} />
+                              {copy.previewHighlight}
+                            </button>
+                            <button
+                              type="button"
+                              className="m-btn sm primary"
+                              onClick={() => {
+                                setCutRange(hl.start, hl.end);
+                                setSettings((s) => ({ ...s, hook: hl.hook_suggestion.toUpperCase() }));
+                                seekTo(hl.start);
+                              }}
+                            >
+                              {copy.applyHighlight}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </>
+                  )}
+
+                  {activeTool === 'transcript' && (
+                    <>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          type="text"
+                          className="c-input"
+                          placeholder={copy.searchTranscript}
+                          value={searchTerm}
+                          onChange={(e) => setSearchTerm(e.target.value)}
+                        />
+                        <button type="button" className="m-btn sm" onClick={() => setShowDict(true)}>
+                          <BookOpen size={12} />
+                        </button>
+                      </div>
+
+                      <div className="pop-seg">
+                        <button
+                          type="button"
+                          className={locale === 'es' ? 'is-active' : ''}
+                          onClick={() => setLocale('es')}
+                        >
+                          Español
+                        </button>
+                        <button
+                          type="button"
+                          className={locale === 'en' ? 'is-active' : ''}
+                          onClick={() => setLocale('en')}
+                        >
+                          English
+                        </button>
+                      </div>
+
+                      <div className="seg-list">
+                        {filteredSegments.map((seg) => {
+                          const isCurrent = seg.id === activeSegId;
+                          const inRange = seg.end > start + 0.05 && seg.start < end - 0.05;
+                          const isEditing = editingSegId === seg.id;
+                          return (
+                            <div
+                              key={seg.id}
+                              ref={isCurrent ? activeSegRowRef : undefined}
+                              className={`seg-item ${inRange ? 'in-range' : ''} ${isCurrent ? 'is-current' : ''}`}
+                              onClick={() => !isEditing && seekTo(seg.start)}
+                            >
+                              <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                                {fmtTime(seg.start)}
+                              </span>
+                              {isEditing ? (
+                                <form
+                                  style={{ display: 'flex', gap: 4 }}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onSubmit={(e) => {
+                                    e.preventDefault();
+                                    handleSaveSegmentEdit(seg.id);
+                                  }}
+                                >
+                                  <input
+                                    className="c-input"
+                                    style={{ padding: '4px 6px' }}
+                                    value={editingText}
+                                    autoFocus
+                                    onChange={(e) => setEditingText(e.target.value)}
+                                  />
+                                  <button type="submit" className="m-btn sm primary">
+                                    OK
+                                  </button>
+                                </form>
+                              ) : (
+                                <span style={{ fontSize: 12 }}>{seg.text}</span>
+                              )}
+                              {!isEditing && (
                                 <button
                                   type="button"
-                                  className="c-btn sm ghost"
-                                  onClick={() => setEditingSegId(null)}
+                                  className="m-btn sm ghost"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setEditingSegId(seg.id);
+                                    setEditingText(seg.text);
+                                  }}
                                 >
-                                  {copy.cancel}
+                                  <Edit3 size={11} />
                                 </button>
-                              </form>
-                            ) : (
-                              <span style={{ fontSize: 12.5 }}>{seg.text}</span>
-                            )}
-                            {!isEditing && (
-                              <button
-                                type="button"
-                                className="c-btn ghost sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingSegId(seg.id);
-                                  setEditingText(seg.text);
-                                }}
-                                aria-label={copy.editPhrase}
-                              >
-                                <Edit3 size={12} />
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="empty-screening" style={{ padding: '26px 16px' }}>
-                      {locale === 'es'
-                        ? 'Sin transcripción cargada para este video.'
-                        : 'No transcript loaded for this video.'}
-                    </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
                   )}
-                </>
-              )}
 
-              {drawerTab === 'highlights' && (
-                <>
-                  <button
-                    type="button"
-                    className="c-btn brass"
-                    disabled={!transcript}
-                    onClick={() => {
-                      if (!transcript) return;
-                      setHighlights(
-                        findBestHighlights(
-                          transcript,
-                          4,
-                          Math.min(3.5, Math.max(2, duration * 0.3)),
-                          58,
-                        ),
-                      );
-                    }}
-                  >
-                    <Sparkles size={13} />
-                    {copy.findHighlights}
-                  </button>
+                  {activeTool === 'exports' && (
+                    <>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button type="button" className="m-btn sm" style={{ flex: 1 }} onClick={handleCopyCli}>
+                          {copiedCli ? <Check size={12} /> : <CopyIcon size={12} />}
+                          {copiedCli ? copy.copied : copy.copyCli}
+                        </button>
+                        <button type="button" className="m-btn sm" style={{ flex: 1 }} onClick={handleDownloadAss}>
+                          <Download size={12} />
+                          .ASS
+                        </button>
+                      </div>
 
-                  {highlights.length > 0 ? (
-                    highlights.map((hl, idx) => (
-                      <div key={`${hl.start}-${idx}`} className="hl-item">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
-                          <strong style={{ fontSize: 13 }}>{hl.hook_suggestion}</strong>
-                          <span className="mono" style={{ fontSize: 11, color: 'var(--amber-soft)' }}>
-                            {hl.score.toFixed(1)} · {fmtTime(hl.start)}–{fmtTime(hl.end)}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--ink-silver)' }}>{hl.preview_text}</div>
-                        <div className="hl-tags">
-                          {hl.reasons.map((r) => (
-                            <span key={r} className="hl-tag">
-                              {r}
-                            </span>
+                      {caps.runtime === 'local-api' && !activeVideo.isLocalUpload && !activeVideo.isDemo && (
+                        <button type="button" className="m-btn sm" onClick={handleQueueLocalRender}>
+                          <Clapperboard size={12} />
+                          {copy.renderLocal}
+                        </button>
+                      )}
+
+                      <pre className="code-block">{cliCommand}</pre>
+
+                      <div className="pop-section-label">
+                        {copy.exportsTab} ({exportsList.length})
+                      </div>
+                      {exportsList.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{copy.exportsEmptyBody}</div>
+                      ) : (
+                        <div className="exports-mini-list">
+                          {exportsList.map((clip) => (
+                            <div key={clip.id} className="export-mini-card">
+                              <video src={clip.url} controls playsInline />
+                              <div style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                                  {clip.duration.toFixed(1)}s · {fmtBytes(clip.size)}
+                                </span>
+                                <div style={{ display: 'flex', gap: 4 }}>
+                                  <a
+                                    className="m-btn sm primary"
+                                    style={{ textDecoration: 'none' }}
+                                    href={clip.url}
+                                    download={clip.name}
+                                  >
+                                    <Download size={11} />
+                                  </a>
+                                  <button
+                                    type="button"
+                                    className="m-btn sm ghost danger"
+                                    onClick={() => handleRemoveExport(clip.id)}
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
                           ))}
                         </div>
-                        <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
-                          <button
-                            type="button"
-                            className="c-btn sm"
-                            onClick={() => {
-                              setCutRange(hl.start, hl.end);
-                              setLoopRange(true);
-                              seekTo(hl.start);
-                              if (useSynthetic) {
-                                setPlaying(true);
-                              } else if (videoRef.current && !videoMissing) {
-                                videoRef.current.currentTime = hl.start;
-                                videoRef.current.play().then(() => setPlaying(true)).catch(() => undefined);
-                              }
-                            }}
-                          >
-                            <Play size={12} />
-                            {copy.previewHighlight}
-                          </button>
-                          <button
-                            type="button"
-                            className="c-btn sm brass"
-                            onClick={() => {
-                              setCutRange(hl.start, hl.end);
-                              setSettings((s) => ({ ...s, hook: hl.hook_suggestion.toUpperCase() }));
-                              seekTo(hl.start);
-                            }}
-                          >
-                            <Sparkles size={12} />
-                            {copy.applyHighlight}
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="empty-screening" style={{ padding: '26px 16px' }}>
-                      {locale === 'es'
-                        ? 'Carga un video con transcripción para detectar hooks.'
-                        : 'Load a video with a transcript to score viral hooks.'}
-                    </div>
+                      )}
+                    </>
                   )}
-                </>
-              )}
+                </div>
+              </aside>
+            )}
+          </div>
+        )}
 
-              {drawerTab === 'cli' && (
-                <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <span className="drawer-section-title" style={{ margin: 0 }}>
-                      CLI reproducible command
-                    </span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="c-btn sm" onClick={handleCopyCli}>
-                        {copiedCli ? <Check size={12} /> : <CopyIcon size={12} />}
-                        {copiedCli ? copy.copied : copy.copyCli}
-                      </button>
-                      <button type="button" className="c-btn sm" onClick={handleDownloadAss}>
-                        <Download size={12} />
-                        {copy.downloadAss}
-                      </button>
-                    </div>
-                  </div>
-                  <pre className="code-block">{cliCommand}</pre>
+        {/* Center Column: Clean 16:9 Source + Minimal Timeline Dock + Shortcuts */}
+        <section className="center-col">
+          <SourceMonitor
+            videoRef={videoRef}
+            synthCanvasRef={synthCanvasRef}
+            video={activeVideo}
+            useSynthetic={useSynthetic}
+            videoMissing={videoMissing}
+            currentTime={currentTime}
+            playing={playing}
+            start={start}
+            end={end}
+            settings={settings}
+            track={track}
+            cvHud={cvHud}
+            trackingBusy={trackingBusy}
+            trackProgress={trackProgress}
+            onChangeLayout={updateLayout}
+            onEnableSynthetic={() => {
+              setUseSynthetic(true);
+              setVideoMissing(false);
+              setPlaying(true);
+            }}
+            onPickLocalFile={() => fileInputRef.current?.click()}
+            onVideoLoaded={handleVideoLoaded}
+            onVideoError={handleVideoError}
+            onTogglePlay={togglePlay}
+            copy={copy}
+          />
 
-                  <span className="drawer-section-title">ASS v4+ Subtitle Track</span>
-                  <pre className="code-block" style={{ maxHeight: 260, overflowY: 'auto' }}>
-                    {assPreview}
-                  </pre>
-                </>
-              )}
+          <div className={`timeline-shell ${controlsIdle ? 'is-idle-dim' : ''}`}>
+            <TimelineDeck
+              duration={duration}
+              currentTime={currentTime}
+              start={start}
+              end={end}
+              playing={playing}
+              loopRange={loopRange}
+              snapWords={snapToWords}
+              wave={wavePeaks}
+              words={allWords}
+              onSeek={seekTo}
+              onTogglePlay={togglePlay}
+              onPlayRange={playCutRange}
+              onChangeRange={setCutRange}
+              onToggleLoop={() => setLoopRange((v) => !v)}
+              onToggleSnap={() => setSnapToWords((v) => !v)}
+              onSnapToSentences={snapRangeToSentences}
+              copy={copy}
+              locale={locale}
+            />
+          </div>
+
+          {!focusMode && (
+            <div className="shortcut-footer">
+              <span>
+                {es
+                  ? 'Espacio reproducir · I entrada · O salida · P ver corte · F foco'
+                  : 'Space play · I mark in · O mark out · P play cut · F focus'}
+              </span>
+              <span>
+                {es
+                  ? 'Controles se ocultan tras 2 s de inactividad'
+                  : 'Controls fade after 2s idle while playing'}
+              </span>
             </div>
-          </aside>
-        </>
+          )}
+        </section>
+
+        {/* Right Column: Pure Minimal 9:16 Vertical Preview */}
+        <aside className="preview-col">
+          <div className={`preview-card ${aspectCardClass}`}>
+            <canvas ref={outputCanvasRef} width={540} height={960} />
+            {outsideCut && <span className="outside-flag">OUTSIDE CUT</span>}
+          </div>
+          <div className="preview-caption">
+            {es ? 'Vista' : 'View'} {settings.aspect} · {presetLabel} · {es ? 'sincronizada' : 'synced'}
+          </div>
+        </aside>
+      </main>
+
+      {/* Scrollable Clean Monochrome Editorial Experience below the studio */}
+      {!focusMode && (
+        <EditorialShowcase
+          locale={locale}
+          track={track}
+          activeVideoTitle={activeVideo.title}
+          onLaunchPreset={handleLaunchShowcasePreset}
+          onScrollToStudio={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+        />
       )}
 
       {showDict && (
@@ -1990,7 +1729,7 @@ export const App: React.FC = () => {
             <div key={t.id} className={`toast-pill ${t.kind || ''}`}>
               <span>{t.text}</span>
               {t.actionLabel && t.onAction && (
-                <button type="button" className="c-btn sm brass" onClick={t.onAction}>
+                <button type="button" className="m-btn sm primary" onClick={t.onAction}>
                   {t.actionLabel}
                 </button>
               )}

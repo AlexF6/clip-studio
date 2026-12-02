@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, Repeat, Scissors } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import type { Copy } from '../i18n';
 import type { WordItem } from '../types';
 import { clamp } from '../engine/framing';
@@ -29,6 +29,7 @@ interface TimelineDeckProps {
   onToggleSnap: () => void;
   onSnapToSentences: () => void;
   copy: Copy;
+  locale: 'en' | 'es';
 }
 
 export const TimelineDeck: React.FC<TimelineDeckProps> = ({
@@ -37,327 +38,221 @@ export const TimelineDeck: React.FC<TimelineDeckProps> = ({
   start,
   end,
   playing,
-  loopRange,
   snapWords,
   wave,
   words,
   onSeek,
   onTogglePlay,
-  onPlayRange,
   onChangeRange,
-  onToggleLoop,
   onToggleSnap,
   onSnapToSentences,
-  copy,
+  locale,
 }) => {
-  const ovCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const zoomCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [zoomDrag, setZoomDrag] = useState<'none' | 'playhead' | 'start' | 'end'>('none');
-  const [hoverInfo, setHoverInfo] = useState<{ x: number; text: string; time: number } | null>(null);
+  const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [dragMode, setDragMode] = useState<'none' | 'playhead' | 'start' | 'end'>('none');
 
-  const viewWindow = useMemo(() => {
-    const dur = Math.max(1, duration);
-    if (dur <= 28) return { start: 0, end: dur };
-    const span = clamp((end - start) * 2.2, 16, Math.min(90, dur));
-    const center = (start + end) / 2;
-    let s = center - span / 2;
-    let e = center + span / 2;
-    if (s < 0) {
-      e -= s;
-      s = 0;
-    }
-    if (e > dur) {
-      s = Math.max(0, s - (e - dur));
-      e = dur;
-    }
-    return { start: s, end: e };
-  }, [duration, start, end]);
+  const safeDur = Math.max(0.5, duration);
 
   const snapTime = (t: number, edge: 'start' | 'end'): number => {
     if (!snapWords || !words.length) return t;
     let best = t;
-    let bestD = 0.25;
+    let bestDist = 0.25;
     for (const w of words) {
-      const target = edge === 'start' ? w.start : w.end;
-      const d = Math.abs(target - t);
-      if (d < bestD) {
-        bestD = d;
-        best = target;
+      const cand = edge === 'start' ? w.start : w.end;
+      const d = Math.abs(cand - t);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cand;
       }
     }
     return best;
   };
 
-  // Overview waveform
+  // Draw crisp vertical-bar emerald waveform rail
   useEffect(() => {
-    const c = ovCanvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext('2d');
+    const cv = waveCanvasRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const w = c.clientWidth || 640;
-    const h = c.clientHeight || 22;
+
+    const w = cv.clientWidth || 720;
+    const h = cv.clientHeight || 34;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    c.width = w * dpr;
-    c.height = h * dpr;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const mid = h / 2;
-    const n = wave.length || 1;
-    const barW = Math.max(1, w / n);
-    for (let i = 0; i < n; i++) {
-      const t = (i / n) * duration;
+    const xIn = clamp(start / safeDur, 0, 1) * w;
+    const xOut = clamp(end / safeDur, 0, 1) * w;
+    const xCur = clamp(currentTime / safeDur, 0, 1) * w;
+
+    // Subtle amber fill inside active cut range
+    ctx.fillStyle = 'rgba(233, 180, 76, 0.09)';
+    ctx.fillRect(xIn, 0, Math.max(2, xOut - xIn), h);
+
+    // Dense vertical acoustic bars across full width
+    const barStep = 4;
+    const bars = Math.floor(w / barStep);
+    for (let i = 0; i < bars; i++) {
+      const frac = i / Math.max(1, bars - 1);
+      const t = frac * safeDur;
+      const idx = Math.floor(frac * Math.max(0, wave.length - 1));
+      const amp = wave.length ? wave[idx] : 0.28 + 0.16 * Math.sin(i * 0.45);
+      const bh = Math.max(5, Math.min(h - 6, amp * (h - 6) * 1.15));
+      const x = i * barStep + 1;
+      const y = (h - bh) / 2;
       const inRange = t >= start && t <= end;
-      const amp = (wave[i] ?? 0.1) * (h * 0.44);
-      ctx.fillStyle = inRange ? 'rgba(244, 245, 247, 0.72)' : 'rgba(154, 164, 178, 0.24)';
-      ctx.fillRect(i * barW, mid - amp, Math.max(1, barW - 0.5), Math.max(1.5, amp * 2));
-    }
-  }, [wave, duration, start, end]);
-
-  // Zoomed magnetic waveform + word chips + IN/OUT blades + playhead
-  useEffect(() => {
-    const c = zoomCanvasRef.current;
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    const w = c.clientWidth || 640;
-    const h = c.clientHeight || 76;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    c.width = w * dpr;
-    c.height = h * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const span = Math.max(0.1, viewWindow.end - viewWindow.start);
-    const tToX = (t: number) => ((t - viewWindow.start) / span) * w;
-
-    const xIn = tToX(start);
-    const xOut = tToX(end);
-
-    ctx.fillStyle = 'rgba(4, 6, 10, 0.44)';
-    ctx.fillRect(0, 0, Math.max(0, xIn), h);
-    ctx.fillRect(Math.min(w, xOut), 0, Math.max(0, w - xOut), h);
-
-    ctx.fillStyle = 'rgba(244, 245, 247, 0.08)';
-    ctx.fillRect(Math.max(0, xIn), 0, Math.max(0, Math.min(w, xOut) - Math.max(0, xIn)), h);
-
-    // Word cadence pills along top rail
-    ctx.font = '600 10.5px "Archivo", sans-serif';
-    for (const word of words) {
-      if (word.end < viewWindow.start || word.start > viewWindow.end) continue;
-      const wx = tToX(word.start);
-      const ww = Math.max(2, tToX(word.end) - wx);
-      const isSpoken = currentTime >= word.start && currentTime <= word.end;
-      ctx.fillStyle = isSpoken
-        ? 'rgba(244, 245, 247, 0.28)'
-        : 'rgba(242, 244, 247, 0.045)';
-      ctx.beginPath();
-      ctx.roundRect(wx + 1, 5, Math.max(2, ww - 2), 18, 4);
-      ctx.fill();
-      if (ww > 26) {
-        ctx.fillStyle = isSpoken ? '#ffffff' : '#9aa4b2';
-        ctx.fillText(word.word.slice(0, Math.floor(ww / 6.2)), wx + 5, 17);
-      }
+      ctx.fillStyle = inRange ? 'rgba(233, 180, 76, 0.42)' : 'rgba(255, 255, 255, 0.12)';
+      ctx.fillRect(x, y, 2, bh);
     }
 
-    // Center waveform band
-    const waveTop = 27;
-    const waveH = h - 32;
-    const mid = waveTop + waveH / 2;
-    const cols = Math.floor(w / 3);
-    for (let i = 0; i < cols; i++) {
-      const t = viewWindow.start + (i / cols) * span;
-      const pIdx = clamp(Math.floor((t / Math.max(0.1, duration)) * wave.length), 0, Math.max(0, wave.length - 1));
-      const v = wave[pIdx] ?? 0.1;
-      const inRange = t >= start && t <= end;
-      const passed = t <= currentTime && inRange;
-      const amp = Math.max(2, v * (waveH * 0.45));
-      ctx.fillStyle = passed
-        ? '#f4f5f7'
-        : inRange
-          ? 'rgba(244, 245, 247, 0.46)'
-          : 'rgba(154, 164, 178, 0.22)';
-      ctx.beginPath();
-      ctx.roundRect(i * 3, mid - amp, 2, amp * 2, 1);
-      ctx.fill();
-    }
-
-    // IN handle (Signal emerald)
-    ctx.fillStyle = '#34d399';
-    ctx.fillRect(xIn - 1, 0, 2.5, h);
+    // Crisp amber outline around active cut range
+    ctx.strokeStyle = '#e9b44c';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.roundRect(xIn - 1, h - 18, 16, 15, [0, 4, 4, 0]);
-    ctx.fill();
-    ctx.fillStyle = '#05150e';
-    ctx.font = '700 9px "JetBrains Mono", monospace';
-    ctx.fillText('IN', xIn + 1.5, h - 7.5);
+    ctx.roundRect(xIn + 0.7, 0.7, Math.max(4, xOut - xIn - 1.4), h - 1.4, 5);
+    ctx.stroke();
 
-    // OUT handle (Cut coral)
-    ctx.fillStyle = '#f2645a';
-    ctx.fillRect(xOut - 1.5, 0, 2.5, h);
-    ctx.beginPath();
-    ctx.roundRect(xOut - 21, h - 18, 21, 15, [4, 0, 0, 4]);
-    ctx.fill();
-    ctx.fillStyle = '#1b0706';
-    ctx.fillText('OUT', xOut - 19, h - 7.5);
+    // Clean white playhead needle
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(xCur - 1, 1, 2, h - 2);
+  }, [wave, safeDur, start, end, currentTime]);
 
-    // Playhead laser
-    const px = tToX(currentTime);
-    ctx.fillStyle = '#f2f4f7';
-    ctx.fillRect(px - 0.75, 0, 1.5, h);
-    ctx.beginPath();
-    ctx.moveTo(px - 5, 0);
-    ctx.lineTo(px + 5, 0);
-    ctx.lineTo(px, 7);
-    ctx.closePath();
-    ctx.fill();
-  }, [wave, words, duration, currentTime, start, end, viewWindow]);
-
-  const xToZoomTime = (clientX: number): number => {
-    const c = zoomCanvasRef.current;
-    if (!c) return 0;
-    const rect = c.getBoundingClientRect();
-    const frac = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
-    return viewWindow.start + frac * (viewWindow.end - viewWindow.start);
+  const timeFromClientX = (clientX: number, el: HTMLElement): number => {
+    const r = el.getBoundingClientRect();
+    return clamp(((clientX - r.left) / Math.max(1, r.width)) * safeDur, 0, safeDur);
   };
 
-  const onZoomPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const c = zoomCanvasRef.current;
-    if (!c) return;
-    c.setPointerCapture(e.pointerId);
-    const rect = c.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const span = Math.max(0.1, viewWindow.end - viewWindow.start);
-    const xIn = ((start - viewWindow.start) / span) * rect.width;
-    const xOut = ((end - viewWindow.start) / span) * rect.width;
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const r = el.getBoundingClientRect();
+    const px = e.clientX - r.left;
+    const xIn = (start / safeDur) * r.width;
+    const xOut = (end / safeDur) * r.width;
 
-    if (Math.abs(x - xIn) < 16) {
-      setZoomDrag('start');
-    } else if (Math.abs(x - xOut) < 16) {
-      setZoomDrag('end');
-    } else {
-      setZoomDrag('playhead');
-      onSeek(xToZoomTime(e.clientX));
+    if (Math.abs(px - xIn) < 12) {
+      setDragMode('start');
+      return;
+    }
+    if (Math.abs(px - xOut) < 12) {
+      setDragMode('end');
+      return;
+    }
+    setDragMode('playhead');
+    onSeek(timeFromClientX(e.clientX, el));
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragMode === 'none') return;
+    const t = timeFromClientX(e.clientX, e.currentTarget);
+    if (dragMode === 'playhead') {
+      onSeek(t);
+    } else if (dragMode === 'start') {
+      const snapped = clamp(snapTime(t, 'start'), 0, end - 0.5);
+      onChangeRange(snapped, end);
+      onSeek(snapped);
+    } else if (dragMode === 'end') {
+      const snapped = clamp(snapTime(t, 'end'), start + 0.5, safeDur);
+      onChangeRange(start, snapped);
+      onSeek(snapped);
     }
   };
 
-  const onZoomPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const c = zoomCanvasRef.current;
-    if (!c) return;
-    const rect = c.getBoundingClientRect();
-    const t = xToZoomTime(e.clientX);
-    const found = words.find((w) => t >= w.start && t <= w.end);
-    setHoverInfo({ x: clamp(e.clientX - rect.left, 44, rect.width - 44), text: found?.word ?? '', time: t });
-
-    if (zoomDrag === 'playhead') {
-      onSeek(clamp(t, 0, duration));
-    } else if (zoomDrag === 'start') {
-      const snapped = snapTime(t, 'start');
-      onChangeRange(clamp(snapped, 0, Math.max(0, end - 0.5)), end);
-    } else if (zoomDrag === 'end') {
-      const snapped = snapTime(t, 'end');
-      onChangeRange(start, clamp(snapped, Math.min(duration, start + 0.5), duration));
-    }
-  };
-
-  const onOverviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const frac = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
-    onSeek(frac * duration);
-  };
-
-  const clipLen = Math.max(0, end - start);
+  const visibleWords = useMemo(() => words.slice(0, 36), [words]);
+  const es = locale === 'es';
 
   return (
-    <div className="timeline-deck">
-      <div className="transport-row">
-        <button
-          type="button"
-          className="play-orb"
-          onClick={onTogglePlay}
-          aria-label={playing ? 'Pause' : 'Play'}
-          title="Play / Pause (Space)"
-        >
-          {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
-        </button>
+    <div className="minimal-timeline">
+      {/* Row 1: Play + Timecode + IN/OUT + Right quick text actions */}
+      <div className="tl-top">
+        <div className="tl-left">
+          <button
+            type="button"
+            className="tl-play-btn"
+            onClick={onTogglePlay}
+            aria-label={playing ? 'Pause' : 'Play'}
+          >
+            {playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" style={{ marginLeft: 2 }} />}
+          </button>
 
-        <div className="timecode-readout">
-          {fmtTime(currentTime)} <span>/ {fmtTime(duration)}</span>
-        </div>
-
-        <button
-          type="button"
-          className="c-btn sm"
-          onClick={() => onChangeRange(snapTime(currentTime, 'start'), end)}
-        >
-          <span className="dot-in" /> {copy.markIn} <kbd>I</kbd>
-        </button>
-        <button
-          type="button"
-          className="c-btn sm"
-          onClick={() => onChangeRange(start, snapTime(currentTime, 'end'))}
-        >
-          <span className="dot-out" /> {copy.markOut} <kbd>O</kbd>
-        </button>
-        <button type="button" className="c-btn sm" onClick={onPlayRange}>
-          <Play size={11} /> {copy.playRange} <kbd>P</kbd>
-        </button>
-        <button type="button" className="c-btn sm ghost" onClick={onSnapToSentences}>
-          <Scissors size={12} /> {copy.snapSentences}
-        </button>
-
-        <div style={{ flex: 1 }} />
-
-        <div className="range-footer">
-          <span className="mono">
-            <span className="dot-in" /> {fmtTime(start)} → <span className="dot-out" /> {fmtTime(end)} ·{' '}
-            <strong>{clipLen.toFixed(1)}s</strong>
+          <span className="tl-timecode mono">
+            {fmtTime(currentTime)} <span>/ {fmtTime(duration)}</span>
           </span>
-          <label className="check-label">
-            <input type="checkbox" checked={loopRange} onChange={onToggleLoop} />
-            <Repeat size={11} /> Loop
-          </label>
-          <label className="check-label">
-            <input type="checkbox" checked={snapWords} onChange={onToggleSnap} />
-            {copy.snapWords}
-          </label>
+
+          <button
+            type="button"
+            className="tl-mark-btn is-in"
+            onClick={() => onChangeRange(clamp(currentTime, 0, end - 0.5), end)}
+          >
+            <span>{es ? 'Entrada' : 'In'}</span>
+            <kbd>I</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="tl-mark-btn is-out"
+            onClick={() => onChangeRange(start, clamp(currentTime, start + 0.5, safeDur))}
+          >
+            <span>{es ? 'Salida' : 'Out'}</span>
+            <kbd>O</kbd>
+          </button>
+        </div>
+
+        <div className="tl-right">
+          <button type="button" className="tl-text-action" onClick={onSnapToSentences}>
+            {es ? 'Frases completas' : 'Full sentences'}
+          </button>
+          <button
+            type="button"
+            className={`tl-text-action ${snapWords ? 'is-on' : ''}`}
+            onClick={onToggleSnap}
+          >
+            {es ? 'Ajustar a palabras' : 'Snap to words'}
+          </button>
         </div>
       </div>
 
-      <div className="overview-bar" onClick={onOverviewClick}>
-        <canvas ref={ovCanvasRef} />
-        {duration > 0 && (
-          <>
-            <div
-              className="ov-range"
-              style={{
-                left: `${(start / duration) * 100}%`,
-                width: `${((end - start) / duration) * 100}%`,
-              }}
-            />
-            <div className="ov-playhead" style={{ left: `${(currentTime / duration) * 100}%` }} />
-          </>
-        )}
+      {/* Row 2: Emerald-bordered acoustic waveform scrubber */}
+      <div className="tl-wave-wrap">
+        <canvas
+          ref={waveCanvasRef}
+          className="tl-wave-canvas"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={() => setDragMode('none')}
+          onPointerCancel={() => setDragMode('none')}
+        />
       </div>
 
-      <div className="zoom-timeline">
-        <canvas
-          ref={zoomCanvasRef}
-          onPointerDown={onZoomPointerDown}
-          onPointerMove={onZoomPointerMove}
-          onPointerUp={() => setZoomDrag('none')}
-          onPointerLeave={() => {
-            setZoomDrag('none');
-            setHoverInfo(null);
-          }}
-        />
-        {hoverInfo && (
-          <div className="zoom-tip" style={{ left: hoverInfo.x }}>
-            <span>{fmtTime(hoverInfo.time)}</span>
-            {hoverInfo.text && <strong>{hoverInfo.text}</strong>}
-          </div>
-        )}
-      </div>
+      {/* Row 3: Interactive clickable word chips */}
+      {visibleWords.length > 0 && (
+        <div className="tl-words-strip" role="list" aria-label="Transcript words">
+          {visibleWords.map((w, idx) => {
+            const isCurrent = currentTime >= w.start && currentTime < w.end;
+            const inRange = w.end > start + 0.02 && w.start < end - 0.02;
+            return (
+              <button
+                key={`${w.start}-${idx}`}
+                type="button"
+                className={`tl-word-chip ${inRange ? 'in-range' : ''} ${isCurrent ? 'is-current' : ''}`}
+                onClick={(e) => {
+                  if (e.shiftKey) {
+                    onChangeRange(Math.min(start, w.start), Math.max(end, w.end));
+                  } else {
+                    onSeek(w.start);
+                  }
+                }}
+              >
+                {w.word}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
