@@ -77,10 +77,10 @@ export const AudioSpectrum: React.FC<AudioSpectrumProps> = ({
 
         const isHot = smoothed[i] > 0.72;
         ctx.fillStyle = isHot
-          ? '#34d399'
+          ? '#2dd4a0'
           : isPlaying
-            ? `rgba(244, 245, 247, ${0.35 + smoothed[i] * 0.65})`
-            : 'rgba(154, 164, 178, 0.28)';
+            ? `rgba(233, 180, 76, ${0.42 + smoothed[i] * 0.58})`
+            : 'rgba(233, 180, 76, 0.24)';
         ctx.beginPath();
         ctx.roundRect(x, y, barW, h, 1.5);
         ctx.fill();

@@ -144,6 +144,23 @@ export function lockedAspect(mode: FramingMode, aspect: AspectKey, pipShape: 'ci
   return null;
 }
 
+export function regionLockedAspect(
+  mode: FramingMode,
+  aspect: AspectKey,
+  layout: LayoutParams,
+  key: 'a' | 'b',
+): number | null {
+  const [tw, th] = ASPECT_SIZES[aspect];
+  if (mode === 'manual_crop' && key === 'a') return tw / th;
+  if (mode === 'pip' && key === 'a' && layout.pip_shape === 'circle') return 1;
+  if (mode === 'stack') {
+    const split = clamp(layout.split, 0.25, 0.75);
+    if (key === 'a' && layout.fit_a === 'cover') return tw / (th * split);
+    if (key === 'b' && layout.fit_b === 'cover') return tw / (th * (1 - split));
+  }
+  return null;
+}
+
 export function fitRect(r: Rect, aspectPx: number, srcAspect: number, grow = false): Rect {
   const target = aspectPx / srcAspect;
   let { w, h } = r;
@@ -169,7 +186,13 @@ export function defaultRegions(mode: FramingMode, aspect: AspectKey, srcAspect =
     return { a: fitRect(full, tw / th, srcAspect) };
   }
   if (mode === 'fit_color') return { a: full };
-  if (mode === 'stack') return { a: { x: 0.62, y: 0.08, w: 0.34, h: 0.78 }, b: { x: 0.02, y: 0.06, w: 0.6, h: 0.88 } };
+  if (mode === 'stack') {
+    const [tw, th] = ASPECT_SIZES[aspect];
+    return {
+      a: fitRect({ x: 0.56, y: 0.04, w: 0.42, h: 0.62 }, tw / (th * 0.5), srcAspect),
+      b: { x: 0.03, y: 0.12, w: 0.54, h: 0.76 },
+    };
+  }
   if (mode === 'pip') {
     const w = 0.28;
     return { a: { x: 0.68, y: 0.12, w, h: Math.min(0.84, w * srcAspect) }, b: { x: 0, y: 0, w: 0.68, h: 1 } };

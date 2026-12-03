@@ -23,6 +23,9 @@ async function getSession(): Promise<ort.InferenceSession> {
     ort.env.wasm.numThreads = 1;
     sessionPromise = ort.InferenceSession.create(MODEL_URL, {
       executionProviders: ['wasm'],
+    }).catch((err) => {
+      sessionPromise = null;
+      throw err;
     });
   }
   return sessionPromise;

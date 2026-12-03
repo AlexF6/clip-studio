@@ -79,10 +79,10 @@ export const CameraTelemetryStrip: React.FC<CameraTelemetryStripProps> = ({
         pts.push([frac * w, h - (norm * (h - 8) + 4)]);
       }
 
-      // Soft gradient fill under curve
+      // Soft amber gradient fill under curve
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, 'rgba(244, 245, 247, 0.24)');
-      grad.addColorStop(1, 'rgba(244, 245, 247, 0.0)');
+      grad.addColorStop(0, mode === 'smart_crop' ? 'rgba(233, 180, 76, 0.28)' : 'rgba(154, 164, 178, 0.16)');
+      grad.addColorStop(1, 'rgba(233, 180, 76, 0.0)');
       ctx.beginPath();
       ctx.moveTo(pts[0][0], h);
       for (const [px, py] of pts) ctx.lineTo(px, py);
@@ -91,10 +91,10 @@ export const CameraTelemetryStrip: React.FC<CameraTelemetryStripProps> = ({
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Main brass trajectory stroke
+      // Main tungsten amber trajectory stroke
       ctx.beginPath();
       pts.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
-      ctx.strokeStyle = mode === 'smart_crop' ? '#f4f5f7' : 'rgba(154, 164, 178, 0.45)';
+      ctx.strokeStyle = mode === 'smart_crop' ? '#e9b44c' : 'rgba(154, 164, 178, 0.45)';
       ctx.lineWidth = 1.8;
       ctx.stroke();
 
@@ -103,7 +103,7 @@ export const CameraTelemetryStrip: React.FC<CameraTelemetryStripProps> = ({
         const x = clamp(kf.t / span, 0, 1) * w;
         const norm = clamp((kf.x + track.crop_width * 0.5) / track.src_width, 0.08, 0.92);
         const y = h - (norm * (h - 8) + 4);
-        ctx.fillStyle = '#34d399';
+        ctx.fillStyle = '#2dd4a0';
         ctx.beginPath();
         ctx.arc(x, y, 2.4, 0, Math.PI * 2);
         ctx.fill();
@@ -161,7 +161,13 @@ export const CameraTelemetryStrip: React.FC<CameraTelemetryStripProps> = ({
 
       <div className="telemetry-scope-wrap" title={locale === 'es' ? 'Trayectoria suavizada de cámara (clic para saltar)' : 'Smoothed camera trajectory (click to scrub)'}>
         <span className="scope-axis-label">L</span>
-        <canvas ref={canvasRef} className="telemetry-scope" onClick={handleClick} />
+        <canvas
+          ref={canvasRef}
+          className="telemetry-scope"
+          role="img"
+          aria-label={locale === 'es' ? 'Osciloscopio de trayectoria de cámara' : 'Camera trajectory oscilloscope'}
+          onClick={handleClick}
+        />
         <span className="scope-axis-label">R</span>
       </div>
     </div>

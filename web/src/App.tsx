@@ -19,7 +19,6 @@ import {
   Sparkles,
   Trash2,
   Upload,
-  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -34,6 +33,8 @@ import {
   queueLocalRender,
   saveCorrections,
 } from './adapters/studioAdapter';
+import { AudioSpectrum } from './components/AudioSpectrum';
+import { CameraTelemetryStrip } from './components/CameraTelemetryStrip';
 import { DictionaryModal } from './components/DictionaryModal';
 import { EditorialShowcase } from './components/EditorialShowcase';
 import { SourceMonitor } from './components/SourceMonitor';
@@ -131,10 +132,8 @@ export const App: React.FC = () => {
   );
   const copy = COPY[locale];
 
-  const [activeTool, setActiveTool] = useState<'framing' | 'style' | 'highlights' | 'transcript' | 'exports' | null>(null);
+  const [activeTool, setActiveTool] = useState<'framing' | 'style' | 'highlights' | 'transcript' | 'exports'>('framing');
   const [focusMode, setFocusMode] = useState<boolean>(false);
-  const [controlsIdle, setControlsIdle] = useState<boolean>(false);
-  const idleTimerRef = useRef<number | null>(null);
   const [caps, setCaps] = useState<SystemCapabilities>({
     runtime: 'browser-demo',
     gpuAvailable: false,
@@ -203,6 +202,7 @@ export const App: React.FC = () => {
   const outputCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambilightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const ambilightFrameRef = useRef(0);
+  const masterChassisRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeSegRowRef = useRef<HTMLDivElement | null>(null);
   const toastIdRef = useRef(1);
@@ -593,7 +593,7 @@ export const App: React.FC = () => {
         e.preventDefault();
         seekTo(currentTime + (e.shiftKey ? 2 : 0.25));
       } else if (e.key === 'Escape') {
-        setActiveTool(null);
+        setShowDict(false);
         setFocusMode(false);
       }
     };
@@ -911,27 +911,36 @@ export const App: React.FC = () => {
 
   const outsideCut = currentTime < start - 0.05 || currentTime > end + 0.05;
 
-  // Auto-hide timeline controls after 2s of mouse inactivity while playing
-  useEffect(() => {
-    const resetIdle = () => {
-      setControlsIdle(false);
-      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-      if (playing) {
-        idleTimerRef.current = window.setTimeout(() => setControlsIdle(true), 2000);
-      }
-    };
-    resetIdle();
-    window.addEventListener('pointermove', resetIdle, { passive: true });
-    window.addEventListener('keydown', resetIdle);
-    return () => {
-      window.removeEventListener('pointermove', resetIdle);
-      window.removeEventListener('keydown', resetIdle);
-      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-    };
-  }, [playing]);
+  const selectTool = (tool: 'framing' | 'style' | 'highlights' | 'transcript' | 'exports') => {
+    setActiveTool(tool);
+  };
 
-  const toggleTool = (tool: 'framing' | 'style' | 'highlights' | 'transcript' | 'exports') => {
-    setActiveTool((cur) => (cur === tool ? null : tool));
+  const engineTelemetry =
+    track?.engine === 'yunet-onnx-web'
+      ? `YuNet ONNX · ${track.inference_ms ?? 0}ms · ${track.keyframes.length} kf`
+      : track?.engine === 'yunet-opencv'
+        ? `YuNet OpenCV · ${track.keyframes.length} kf`
+        : 'YuNet Ready';
+
+  const handleMasterPointerMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = masterChassisRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
+    const py = (e.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
+    el.style.setProperty('--tilt-y', `${(px * 8).toFixed(2)}deg`);
+    el.style.setProperty('--tilt-x', `${(-py * 6).toFixed(2)}deg`);
+    el.style.setProperty('--glare-x', `${((px + 0.5) * 100).toFixed(1)}%`);
+    el.style.setProperty('--glare-y', `${((py + 0.5) * 100).toFixed(1)}%`);
+  };
+
+  const handleMasterPointerLeave = () => {
+    const el = masterChassisRef.current;
+    if (!el) return;
+    el.style.setProperty('--tilt-y', '0deg');
+    el.style.setProperty('--tilt-x', '0deg');
+    el.style.setProperty('--glare-x', '50%');
+    el.style.setProperty('--glare-y', '18%');
   };
 
   const handleLaunchShowcasePreset = (opts: {
@@ -958,10 +967,10 @@ export const App: React.FC = () => {
     settings.aspect === '4:5' ? 'is-4-5' : settings.aspect === '1:1' ? 'is-1-1' : '';
 
   const shortSceneLabel = (v: VideoItem) => {
-    if (v.id === 'demo-podcast') return 'Podcast';
-    if (v.id === 'demo-creator') return 'Creator';
-    if (v.id === 'demo-tutorial') return 'Tutorial';
-    return v.title.slice(0, 14);
+    if (v.id === 'demo-podcast') return 'Podcast · 2 Hosts';
+    if (v.id === 'demo-creator') return 'Creator · Solo';
+    if (v.id === 'demo-tutorial') return 'Tutorial · Cam';
+    return v.title.slice(0, 18);
   };
 
   const es = locale === 'es';
@@ -969,7 +978,11 @@ export const App: React.FC = () => {
 
   return (
     <div className={`studio-root ${focusMode ? 'is-focus' : ''}`}>
+      {/* Dynamic Video-Reactive Ambilight Backdrop + Optical Calibration Grid + Film Grain */}
       <canvas ref={ambilightCanvasRef} width={48} height={27} className="ambilight-layer" aria-hidden="true" />
+      <div className="ambilight-vignette" aria-hidden="true" />
+      <div className="studio-grid-veil" aria-hidden="true" />
+      <div className="film-grain-veil" aria-hidden="true" />
 
       {exporting && (
         <div className="global-export-bar" role="progressbar" aria-valuenow={Math.round(exportProgress * 100)}>
@@ -981,7 +994,6 @@ export const App: React.FC = () => {
         <button
           type="button"
           className="focus-exit-pill"
-          style={{ opacity: controlsIdle ? 0.18 : 1 }}
           onClick={() => setFocusMode(false)}
         >
           <span>{es ? 'Salir modo foco' : 'Exit focus'}</span>
@@ -989,21 +1001,29 @@ export const App: React.FC = () => {
         </button>
       )}
 
-      {/* Floating Minimal Top Bar */}
+      {/* Full-Width Glass Cinema Top Bar */}
       <div className="top-shell">
         <header className="top-bar">
           <div className="brand-wrap">
             <span className="brand-cube" aria-hidden="true" />
             <div className="brand-text">
-              <span className="brand-name">{copy.appName}</span>
-              <span className="brand-sub">
-                {activeVideo.title} · {activeVideo.width}×{activeVideo.height}
+              <div className="brand-title-row">
+                <span className="brand-name">{copy.appName}</span>
+                <span className="runtime-pill">
+                  <span className="status-pulse" />
+                  {caps.runtime === 'local-api'
+                    ? `${copy.localModeBadge}${caps.gpuName ? ` · ${caps.gpuName}` : ''}`
+                    : copy.demoModeBadge}
+                </span>
+              </div>
+              <span className="brand-sub mono">
+                {activeVideo.title} · {activeVideo.width}×{activeVideo.height} · {engineTelemetry}
               </span>
             </div>
           </div>
 
           <div className="scene-seg" role="tablist" aria-label="Demo clips">
-            {videos.map((v) => (
+            {videos.map((v, idx) => (
               <button
                 key={v.id}
                 type="button"
@@ -1012,12 +1032,13 @@ export const App: React.FC = () => {
                 className={v.id === activeVideo.id ? 'is-active' : ''}
                 onClick={() => setActiveVideoId(v.id)}
               >
-                {shortSceneLabel(v)}
+                <span className="scene-idx mono">{String(idx + 1).padStart(2, '0')}</span>
+                <span>{shortSceneLabel(v)}</span>
               </button>
             ))}
             <button
               type="button"
-              className={dragOverUpload ? 'is-over' : ''}
+              className={`scene-upload ${dragOverUpload ? 'is-over' : ''}`}
               title={copy.uploadHint}
               aria-label={copy.uploadVideo}
               onClick={() => fileInputRef.current?.click()}
@@ -1034,17 +1055,36 @@ export const App: React.FC = () => {
               }}
             >
               <Upload size={13} />
+              <span>{es ? 'Subir' : 'Upload'}</span>
             </button>
           </div>
 
           <div className="top-actions">
+            <div className="lang-seg" role="group" aria-label="Language">
+              <button
+                type="button"
+                className={locale === 'es' ? 'is-active' : ''}
+                onClick={() => setLocale('es')}
+              >
+                ES
+              </button>
+              <button
+                type="button"
+                className={locale === 'en' ? 'is-active' : ''}
+                onClick={() => setLocale('en')}
+              >
+                EN
+              </button>
+            </div>
+
             <button
               type="button"
               className="m-btn"
+              aria-pressed={focusMode}
               onClick={() => setFocusMode((v) => !v)}
               title={es ? 'Modo foco (F)' : 'Focus mode (F)'}
             >
-              <span>{es ? 'Modo foco' : 'Focus mode'}</span>
+              <span>{es ? 'Foco' : 'Focus'}</span>
               <kbd>F</kbd>
             </button>
 
@@ -1074,104 +1114,101 @@ export const App: React.FC = () => {
         }}
       />
 
-      {/* Main Studio Stage: Left 5-Icon Rail + Center 16:9 & Timeline + Right Pure 9:16 Preview */}
+      {/* Main 3-Column Full-Viewport Studio Cockpit */}
       <main className="studio-stage-wrap">
         {!focusMode && (
-          <div className="tool-rail-col">
-            <nav className="tool-rail" aria-label="Studio tools">
+          <aside className="inspector-dock" aria-label="Studio inspector">
+            <nav className="inspector-tabs" role="tablist" aria-label="Studio tools">
               <button
                 type="button"
-                className={`rail-btn ${activeTool === 'framing' ? 'is-active' : ''}`}
-                title={es ? 'Encuadre & YuNet ONNX' : 'Framing & YuNet ONNX'}
-                onClick={() => toggleTool('framing')}
+                role="tab"
+                aria-selected={activeTool === 'framing'}
+                className={`dock-tab ${activeTool === 'framing' ? 'is-active' : ''}`}
+                onClick={() => selectTool('framing')}
               >
-                <Disc size={16} />
-                {trackingBusy && <span className="rail-dot" />}
+                <Disc size={14} />
+                <span>{es ? 'Encuadre' : 'Framing'}</span>
+                {trackingBusy && <span className="dock-dot" />}
               </button>
               <button
                 type="button"
-                className={`rail-btn ${activeTool === 'style' ? 'is-active' : ''}`}
-                title={es ? 'Estilo, subtítulos y hook' : 'Captions, style & hook'}
-                onClick={() => toggleTool('style')}
+                role="tab"
+                aria-selected={activeTool === 'style'}
+                className={`dock-tab ${activeTool === 'style' ? 'is-active' : ''}`}
+                onClick={() => selectTool('style')}
               >
-                <AlignLeft size={16} />
+                <AlignLeft size={14} />
+                <span>{es ? 'Estilo' : 'Style'}</span>
               </button>
               <button
                 type="button"
-                className={`rail-btn ${activeTool === 'highlights' ? 'is-active' : ''}`}
-                title={copy.highlightsTab}
-                onClick={() => toggleTool('highlights')}
+                role="tab"
+                aria-selected={activeTool === 'highlights'}
+                className={`dock-tab ${activeTool === 'highlights' ? 'is-active' : ''}`}
+                onClick={() => selectTool('highlights')}
               >
-                <Zap size={16} />
-                {highlights.length > 0 && <span className="rail-dot" />}
+                <Zap size={14} />
+                <span>{es ? 'Clips' : 'Viral'}</span>
+                {highlights.length > 0 && <span className="dock-badge mono">{highlights.length}</span>}
               </button>
               <button
                 type="button"
-                className={`rail-btn ${activeTool === 'transcript' ? 'is-active' : ''}`}
-                title={copy.transcriptTab}
-                onClick={() => toggleTool('transcript')}
+                role="tab"
+                aria-selected={activeTool === 'transcript'}
+                className={`dock-tab ${activeTool === 'transcript' ? 'is-active' : ''}`}
+                onClick={() => selectTool('transcript')}
               >
-                <Scissors size={16} />
+                <Scissors size={14} />
+                <span>{es ? 'Guion' : 'Script'}</span>
               </button>
               <button
                 type="button"
-                className={`rail-btn ${activeTool === 'exports' ? 'is-active' : ''}`}
-                title={es ? 'Exports & CLI / .ASS' : 'Exports & CLI / .ASS'}
-                onClick={() => toggleTool('exports')}
+                role="tab"
+                aria-selected={activeTool === 'exports'}
+                className={`dock-tab ${activeTool === 'exports' ? 'is-active' : ''}`}
+                onClick={() => selectTool('exports')}
               >
-                <LayoutGrid size={16} />
-                {exportsList.length > 0 && <span className="rail-dot" />}
+                <LayoutGrid size={14} />
+                <span>Export</span>
+                {exportsList.length > 0 && <span className="dock-badge mono">{exportsList.length}</span>}
               </button>
             </nav>
 
-            {/* Floating Compact Tool Popover anchored right beside the rail (never covers 9:16 preview) */}
-            {activeTool && (
-              <aside className="tool-popover" role="dialog" aria-label="Tool inspector">
-                <div className="pop-head">
-                  <span className="pop-title">
-                    {activeTool === 'framing' && (es ? 'Encuadre & YuNet ONNX' : 'Framing & YuNet ONNX')}
-                    {activeTool === 'style' && (es ? 'Subtítulos & Hook' : 'Captions & Hook')}
-                    {activeTool === 'highlights' && copy.highlightsTab}
-                    {activeTool === 'transcript' && copy.transcriptTab}
-                    {activeTool === 'exports' && (es ? 'Exports & FFmpeg / .ASS' : 'Exports & FFmpeg / .ASS')}
-                  </span>
-                  <button
-                    type="button"
-                    className="m-btn sm ghost"
-                    onClick={() => setActiveTool(null)}
-                    aria-label="Close"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <div className="pop-body">
-                  {activeTool === 'framing' && (
-                    <>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          className={`m-btn sm ${trackingBusy ? 'live' : 'primary'}`}
-                          style={{ flex: 1 }}
-                          disabled={trackingBusy || useSynthetic || videoMissing}
-                          onClick={handleRunYunet}
-                        >
-                          <ScanFace size={13} />
-                          <span>
-                            {trackingBusy
-                              ? `${Math.round(trackProgress * 100)}%`
-                              : copy.runYunet}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`m-btn sm ${cvHud ? 'live' : ''}`}
-                          onClick={() => setCvHud((v) => !v)}
-                        >
-                          {cvHud ? <Eye size={13} /> : <EyeOff size={13} />}
-                          HUD
-                        </button>
-                      </div>
+            <div className="inspector-body" role="tabpanel" aria-label={activeTool}>
+              {activeTool === 'framing' && (
+                <>
+                  <div className="inspector-cv-card">
+                    <div className="cv-card-top">
+                      <span className="cv-card-label">
+                        <span className="status-pulse" />
+                        {engineTelemetry}
+                      </span>
+                      <button
+                        type="button"
+                        className={`m-btn sm ${cvHud ? 'live' : ''}`}
+                        aria-pressed={cvHud}
+                        onClick={() => setCvHud((v) => !v)}
+                        title={es ? 'Mostrar/ocultar retícula CV' : 'Toggle CV HUD overlay'}
+                      >
+                        {cvHud ? <Eye size={12} /> : <EyeOff size={12} />}
+                        HUD
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`m-btn sm ${trackingBusy ? 'live' : 'primary'}`}
+                      style={{ width: '100%' }}
+                      disabled={trackingBusy || useSynthetic || videoMissing}
+                      onClick={handleRunYunet}
+                    >
+                      <ScanFace size={13} />
+                      <span>
+                        {trackingBusy
+                          ? `${es ? 'Escaneando rostros…' : 'Scanning faces…'} ${Math.round(trackProgress * 100)}%`
+                          : copy.runYunet}
+                      </span>
+                    </button>
+                  </div>
 
                       <div>
                         <div className="pop-section-label">{copy.aspectSection}</div>
@@ -1242,7 +1279,13 @@ export const App: React.FC = () => {
                                 {copy.swapZones}
                               </button>
                             )}
-                            <button type="button" className="m-btn sm ghost" onClick={handleResetLayout}>
+                            <button
+                              type="button"
+                              className="m-btn sm ghost"
+                              aria-label={es ? 'Restablecer diseño' : 'Reset layout'}
+                              title={es ? 'Restablecer diseño' : 'Reset layout'}
+                              onClick={handleResetLayout}
+                            >
                               <RotateCcw size={12} />
                             </button>
                           </div>
@@ -1287,6 +1330,8 @@ export const App: React.FC = () => {
                                         key={c}
                                         type="button"
                                         className={`corner-dot ${settings.layout.pip_corner === c ? 'is-active' : ''}`}
+                                        aria-label={`${copy.pipCorner}: ${c.toUpperCase()}`}
+                                        aria-pressed={settings.layout.pip_corner === c}
                                         onClick={() => updateLayout({ pip_corner: c })}
                                       />
                                     ))}
@@ -1335,10 +1380,10 @@ export const App: React.FC = () => {
                                 {p.uppercase ? 'WORD!' : 'Word'}
                               </span>
                               <span>
-                                <strong style={{ display: 'block', fontSize: 12, textTransform: 'capitalize' }}>
+                                <strong style={{ display: 'block', fontSize: 13.5, textTransform: 'capitalize' }}>
                                   {p.name}
                                 </strong>
-                                <small style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{p.description}</small>
+                                <small style={{ color: 'var(--ink-muted)', fontSize: 12 }}>{p.description}</small>
                               </span>
                             </button>
                           ))}
@@ -1423,12 +1468,12 @@ export const App: React.FC = () => {
                       {highlights.map((hl, idx) => (
                         <div key={`${hl.start}-${idx}`} className="hl-item">
                           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                            <strong style={{ fontSize: 12.5 }}>{hl.hook_suggestion}</strong>
-                            <span className="mono" style={{ fontSize: 11, color: 'var(--live)' }}>
+                            <strong style={{ fontSize: 13.5 }}>{hl.hook_suggestion}</strong>
+                            <span className="mono" style={{ fontSize: 12, color: 'var(--live)' }}>
                               {hl.score.toFixed(1)}
                             </span>
                           </div>
-                          <div style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>{hl.preview_text}</div>
+                          <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{hl.preview_text}</div>
                           <div className="hl-tags">
                             {hl.reasons.map((r) => (
                               <span key={r} className="hl-tag">
@@ -1476,7 +1521,13 @@ export const App: React.FC = () => {
                           value={searchTerm}
                           onChange={(e) => setSearchTerm(e.target.value)}
                         />
-                        <button type="button" className="m-btn sm" onClick={() => setShowDict(true)}>
+                        <button
+                          type="button"
+                          className="m-btn sm"
+                          aria-label={es ? 'Abrir diccionario de correcciones' : 'Open corrections dictionary'}
+                          title={es ? 'Diccionario de correcciones' : 'Corrections dictionary'}
+                          onClick={() => setShowDict(true)}
+                        >
                           <BookOpen size={12} />
                         </button>
                       </div>
@@ -1507,10 +1558,18 @@ export const App: React.FC = () => {
                             <div
                               key={seg.id}
                               ref={isCurrent ? activeSegRowRef : undefined}
+                              role="button"
+                              tabIndex={isEditing ? -1 : 0}
                               className={`seg-item ${inRange ? 'in-range' : ''} ${isCurrent ? 'is-current' : ''}`}
                               onClick={() => !isEditing && seekTo(seg.start)}
+                              onKeyDown={(e) => {
+                                if (!isEditing && (e.key === 'Enter' || e.key === ' ')) {
+                                  e.preventDefault();
+                                  seekTo(seg.start);
+                                }
+                              }}
                             >
-                              <span className="mono" style={{ fontSize: 10.5, color: 'var(--ink-muted)' }}>
+                              <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
                                 {fmtTime(seg.start)}
                               </span>
                               {isEditing ? (
@@ -1534,12 +1593,14 @@ export const App: React.FC = () => {
                                   </button>
                                 </form>
                               ) : (
-                                <span style={{ fontSize: 12 }}>{seg.text}</span>
+                                <span style={{ fontSize: 13 }}>{seg.text}</span>
                               )}
                               {!isEditing && (
                                 <button
                                   type="button"
                                   className="m-btn sm ghost"
+                                  aria-label={es ? 'Editar subtítulo' : 'Edit caption'}
+                                  title={es ? 'Editar subtítulo' : 'Edit caption'}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setEditingSegId(seg.id);
@@ -1582,14 +1643,14 @@ export const App: React.FC = () => {
                         {copy.exportsTab} ({exportsList.length})
                       </div>
                       {exportsList.length === 0 ? (
-                        <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>{copy.exportsEmptyBody}</div>
+                        <div style={{ fontSize: 13, color: 'var(--ink-muted)' }}>{copy.exportsEmptyBody}</div>
                       ) : (
                         <div className="exports-mini-list">
                           {exportsList.map((clip) => (
                             <div key={clip.id} className="export-mini-card">
                               <video src={clip.url} controls playsInline />
                               <div style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                                <span className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)' }}>
+                                <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
                                   {clip.duration.toFixed(1)}s · {fmtBytes(clip.size)}
                                 </span>
                                 <div style={{ display: 'flex', gap: 4 }}>
@@ -1598,12 +1659,14 @@ export const App: React.FC = () => {
                                     style={{ textDecoration: 'none' }}
                                     href={clip.url}
                                     download={clip.name}
+                                    aria-label={es ? `Descargar ${clip.name}` : `Download ${clip.name}`}
                                   >
                                     <Download size={11} />
                                   </a>
                                   <button
                                     type="button"
                                     className="m-btn sm ghost danger"
+                                    aria-label={es ? `Eliminar ${clip.name}` : `Delete ${clip.name}`}
                                     onClick={() => handleRemoveExport(clip.id)}
                                   >
                                     <Trash2 size={11} />
@@ -1615,15 +1678,47 @@ export const App: React.FC = () => {
                         </div>
                       )}
                     </>
-                  )}
-                </div>
-              </aside>
-            )}
-          </div>
+              )}
+            </div>
+          </aside>
         )}
 
-        {/* Center Column: Clean 16:9 Source + Minimal Timeline Dock + Shortcuts */}
+        {/* Center Column: Source Telemetry + 16:9 Source + Camera Trajectory Oscilloscope + Timeline */}
         <section className="center-col">
+          {!focusMode && (
+            <div className="stage-bar">
+              <div className="stage-bar-left">
+                <span className="stage-tag is-amber">{copy.modeNames[settings.mode].title}</span>
+                <span className="stage-tag mono">
+                  {activeVideo.width}×{activeVideo.height} · 16:9
+                </span>
+                <span className="stage-tag is-live mono">{engineTelemetry}</span>
+              </div>
+              <div className="stage-bar-right">
+                <button
+                  type="button"
+                  className={`m-btn sm ${trackingBusy ? 'live' : ''}`}
+                  disabled={trackingBusy || useSynthetic || videoMissing}
+                  onClick={handleRunYunet}
+                >
+                  <ScanFace size={12} />
+                  <span>
+                    {trackingBusy ? `${Math.round(trackProgress * 100)}%` : 'YuNet ONNX'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`m-btn sm ${cvHud ? 'live' : ''}`}
+                  aria-pressed={cvHud}
+                  onClick={() => setCvHud((v) => !v)}
+                >
+                  {cvHud ? <Eye size={12} /> : <EyeOff size={12} />}
+                  HUD
+                </button>
+              </div>
+            </div>
+          )}
+
           <SourceMonitor
             videoRef={videoRef}
             synthCanvasRef={synthCanvasRef}
@@ -1652,7 +1747,19 @@ export const App: React.FC = () => {
             copy={copy}
           />
 
-          <div className={`timeline-shell ${controlsIdle ? 'is-idle-dim' : ''}`}>
+          {!focusMode && (
+            <CameraTelemetryStrip
+              track={track}
+              mode={settings.mode}
+              currentTime={currentTime}
+              start={start}
+              end={end}
+              onSeek={seekTo}
+              locale={locale}
+            />
+          )}
+
+          <div className="timeline-shell">
             <TimelineDeck
               duration={duration}
               currentTime={currentTime}
@@ -1684,22 +1791,125 @@ export const App: React.FC = () => {
               </span>
               <span>
                 {es
-                  ? 'Controles se ocultan tras 2 s de inactividad'
-                  : 'Controls fade after 2s idle while playing'}
+                  ? 'Shift + clic en palabra extiende el rango · Clic en onda o trayectoria salta'
+                  : 'Shift + click word extends range · Click waveform or trajectory to scrub'}
               </span>
             </div>
           )}
         </section>
 
-        {/* Right Column: Pure Minimal 9:16 Vertical Preview */}
+        {/* Right Column: Master 9:16 Vertical Monitor + Audio Spectrum + Quick Style/Hook Deck */}
         <aside className="preview-col">
-          <div className={`preview-card ${aspectCardClass}`}>
-            <canvas ref={outputCanvasRef} width={540} height={960} />
+          <div className="master-head">
+            <span className="master-title">
+              <span className="status-pulse" />
+              MASTER · {settings.aspect}
+            </span>
+            <span className="master-preset mono">
+              {presetLabel}
+              {safeZone !== 'off' ? ` · ${safeZone.toUpperCase()}` : ''}
+            </span>
+          </div>
+
+          <div
+            ref={masterChassisRef}
+            className={`preview-card ${aspectCardClass}`}
+            onMouseMove={handleMasterPointerMove}
+            onMouseLeave={handleMasterPointerLeave}
+          >
+            <canvas
+              ref={outputCanvasRef}
+              width={540}
+              height={960}
+              role="img"
+              aria-label={es ? `Vista previa vertical ${settings.aspect}` : `Vertical preview ${settings.aspect}`}
+            />
+            <div className="preview-glare" aria-hidden="true" />
             {outsideCut && <span className="outside-flag">OUTSIDE CUT</span>}
           </div>
-          <div className="preview-caption">
-            {es ? 'Vista' : 'View'} {settings.aspect} · {presetLabel} · {es ? 'sincronizada' : 'synced'}
+
+          <div className="audio-strip-box">
+            <AudioSpectrum
+              currentTime={currentTime}
+              duration={duration}
+              isPlaying={playing}
+              peaks={wavePeaks}
+              analyser={null}
+            />
           </div>
+
+          {!focusMode && (
+            <div className="preview-quick-panel">
+              <div className="quick-row-head">
+                <span>{es ? 'Estilo rápido' : 'Quick style'}</span>
+                <button
+                  type="button"
+                  className="quick-link"
+                  onClick={() => selectTool('style')}
+                >
+                  {es ? 'Más ajustes →' : 'More →'}
+                </button>
+              </div>
+              <div className="quick-preset-pills">
+                {Object.values(presets).map((p) => (
+                  <button
+                    key={p.name}
+                    type="button"
+                    className={`quick-pill ${settings.style === p.name ? 'is-active' : ''}`}
+                    onClick={() => setSettings((s) => ({ ...s, style: p.name }))}
+                  >
+                    <span className="quick-swatch" style={{ background: p.highlight_color }} />
+                    <span>{p.name}</span>
+                  </button>
+                ))}
+              </div>
+
+              <label className="field-group" style={{ marginTop: 4 }}>
+                <span>{copy.hookLabel}</span>
+                <input
+                  className="c-input"
+                  type="text"
+                  placeholder={copy.hookPlaceholder}
+                  value={settings.hook}
+                  onChange={(e) => setSettings((s) => ({ ...s, hook: e.target.value }))}
+                />
+              </label>
+
+              <div className="quick-meta-row">
+                <div className="pop-seg">
+                  {ASPECT_META.map(({ key }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={settings.aspect === key ? 'is-active' : ''}
+                      onClick={() => setSettings((s) => ({ ...s, aspect: key }))}
+                    >
+                      {key}
+                    </button>
+                  ))}
+                </div>
+                <div className="pop-seg">
+                  {(
+                    [
+                      ['off', 'Off'],
+                      ['tiktok', 'TT'],
+                      ['reels', 'IG'],
+                      ['shorts', 'YT'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      className={safeZone === val ? 'is-active' : ''}
+                      onClick={() => setSafeZone(val)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </aside>
       </main>
 

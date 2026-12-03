@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play, Repeat, Scissors } from 'lucide-react';
 import type { Copy } from '../i18n';
 import type { WordItem } from '../types';
 import { clamp } from '../engine/framing';
@@ -38,12 +38,15 @@ export const TimelineDeck: React.FC<TimelineDeckProps> = ({
   start,
   end,
   playing,
+  loopRange,
   snapWords,
   wave,
   words,
   onSeek,
   onTogglePlay,
+  onPlayRange,
   onChangeRange,
+  onToggleLoop,
   onToggleSnap,
   onSnapToSentences,
   locale,
@@ -167,7 +170,7 @@ export const TimelineDeck: React.FC<TimelineDeckProps> = ({
 
   return (
     <div className="minimal-timeline">
-      {/* Row 1: Play + Timecode + IN/OUT + Right quick text actions */}
+      {/* Row 1: Play + Timecode + IN/OUT + Play Cut + Loop + Right quick text actions */}
       <div className="tl-top">
         <div className="tl-left">
           <button
@@ -187,8 +190,10 @@ export const TimelineDeck: React.FC<TimelineDeckProps> = ({
             type="button"
             className="tl-mark-btn is-in"
             onClick={() => onChangeRange(clamp(currentTime, 0, end - 0.5), end)}
+            title={es ? 'Marcar entrada (I)' : 'Mark in (I)'}
           >
             <span>{es ? 'Entrada' : 'In'}</span>
+            <span className="mono tl-mark-val">{fmtTime(start)}</span>
             <kbd>I</kbd>
           </button>
 
@@ -196,19 +201,47 @@ export const TimelineDeck: React.FC<TimelineDeckProps> = ({
             type="button"
             className="tl-mark-btn is-out"
             onClick={() => onChangeRange(start, clamp(currentTime, start + 0.5, safeDur))}
+            title={es ? 'Marcar salida (O)' : 'Mark out (O)'}
           >
             <span>{es ? 'Salida' : 'Out'}</span>
+            <span className="mono tl-mark-val">{fmtTime(end)}</span>
             <kbd>O</kbd>
+          </button>
+
+          <button
+            type="button"
+            className="tl-mark-btn"
+            onClick={onPlayRange}
+            title={es ? 'Reproducir corte (P)' : 'Play cut (P)'}
+          >
+            <Scissors size={11} />
+            <span>{es ? 'Ver corte' : 'Play cut'}</span>
+            <kbd>P</kbd>
+          </button>
+
+          <button
+            type="button"
+            className={`tl-mark-btn ${loopRange ? 'is-loop-on' : ''}`}
+            aria-pressed={loopRange}
+            onClick={onToggleLoop}
+            title={es ? 'Bucle en el corte' : 'Loop cut range'}
+          >
+            <Repeat size={11} />
+            <span>{es ? 'Bucle' : 'Loop'}</span>
           </button>
         </div>
 
         <div className="tl-right">
+          <span className="tl-clip-dur mono">
+            {(end - start).toFixed(1)}s
+          </span>
           <button type="button" className="tl-text-action" onClick={onSnapToSentences}>
             {es ? 'Frases completas' : 'Full sentences'}
           </button>
           <button
             type="button"
             className={`tl-text-action ${snapWords ? 'is-on' : ''}`}
+            aria-pressed={snapWords}
             onClick={onToggleSnap}
           >
             {es ? 'Ajustar a palabras' : 'Snap to words'}
@@ -221,6 +254,28 @@ export const TimelineDeck: React.FC<TimelineDeckProps> = ({
         <canvas
           ref={waveCanvasRef}
           className="tl-wave-canvas"
+          role="slider"
+          tabIndex={0}
+          aria-label={es ? 'Línea de tiempo de audio' : 'Audio waveform timeline'}
+          aria-valuemin={0}
+          aria-valuemax={Number(safeDur.toFixed(1))}
+          aria-valuenow={Number(currentTime.toFixed(1))}
+          aria-valuetext={`${fmtTime(currentTime)} / ${fmtTime(safeDur)}`}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              onSeek(clamp(currentTime - (e.shiftKey ? 2 : 0.25), 0, safeDur));
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              onSeek(clamp(currentTime + (e.shiftKey ? 2 : 0.25), 0, safeDur));
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              onSeek(0);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              onSeek(safeDur);
+            }
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={() => setDragMode('none')}

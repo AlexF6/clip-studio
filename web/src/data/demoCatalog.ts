@@ -144,7 +144,7 @@ export const DEMO_VIDEOS: VideoItem[] = [
     recommendedStyle: 'minimal',
     recommendedHook: 'VERTICAL CLIPS IN SECONDS',
     recommendedLayout: {
-      region_a: { x: 0.56, y: 0.04, w: 0.42, h: 0.92 },
+      region_a: { x: 0.56, y: 0.04, w: 0.42, h: 0.61 },
       region_b: { x: 0.03, y: 0.14, w: 0.52, h: 0.74 },
       split: 0.46,
       fit_a: 'cover',

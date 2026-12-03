@@ -10,7 +10,7 @@ import {
   type StudioSettings,
   type VideoItem,
 } from '../types';
-import { clamp, defaultRegions, evaluateCameraX, fitRect, lockedAspect } from '../engine/framing';
+import { clamp, defaultRegions, evaluateCameraX, fitRect, regionLockedAspect } from '../engine/framing';
 import { drawSyntheticScene } from '../engine/syntheticStage';
 
 interface SourceMonitorProps {
@@ -273,8 +273,10 @@ export const SourceMonitor: React.FC<SourceMonitorProps> = ({
 
   const startDrag = (key: 'a' | 'b', handle: 'move' | 'nw' | 'ne' | 'sw' | 'se', e: React.PointerEvent) => {
     e.stopPropagation();
-    const orig = key === 'a' ? regA : regB;
-    if (!orig) return;
+    const rawOrig = key === 'a' ? regA : regB;
+    if (!rawOrig) return;
+    const lock = regionLockedAspect(settings.mode, settings.aspect, settings.layout, key);
+    const orig = lock ? fitRect(rawOrig, lock, srcAspect(), false) : rawOrig;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = { key, handle, startX: e.clientX, startY: e.clientY, orig: { ...orig } };
   };
@@ -300,7 +302,7 @@ export const SourceMonitor: React.FC<SourceMonitorProps> = ({
       if (d.handle.includes('n')) y0 = clamp(d.orig.y + dy, 0, y1 - minS);
       if (d.handle.includes('s')) y1 = clamp(d.orig.y + d.orig.h + dy, y0 + minS, 1);
       next = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-      const lock = d.key === 'a' ? lockedAspect(settings.mode, settings.aspect, settings.layout.pip_shape) : null;
+      const lock = regionLockedAspect(settings.mode, settings.aspect, settings.layout, d.key);
       if (lock) next = fitRect(next, lock, srcAspect(), true);
     }
 
@@ -356,9 +358,11 @@ export const SourceMonitor: React.FC<SourceMonitorProps> = ({
           onPointerCancel={endDrag}
         >
           {(['b', 'a'] as const).map((k) => {
-            const r = k === 'a' ? regA : regB;
+            const rawR = k === 'a' ? regA : regB;
             const tag = k === 'a' ? labels.a : labels.b;
-            if (!r || !tag) return null;
+            if (!rawR || !tag) return null;
+            const lock = regionLockedAspect(settings.mode, settings.aspect, settings.layout, k);
+            const r = lock ? fitRect(rawR, lock, srcAspect(), false) : rawR;
             return (
               <div
                 key={k}
