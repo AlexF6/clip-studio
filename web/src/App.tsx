@@ -1148,7 +1148,7 @@ export const App: React.FC = () => {
                 className={`dock-tab ${activeTool === 'framing' ? 'is-active' : ''}`}
                 onClick={() => selectTool('framing')}
               >
-                <Disc size={14} />
+                <Disc size={16} />
                 <span>{es ? 'Encuadre' : 'Framing'}</span>
                 {trackingBusy && <span className="dock-dot" />}
               </button>
@@ -1159,7 +1159,7 @@ export const App: React.FC = () => {
                 className={`dock-tab ${activeTool === 'style' ? 'is-active' : ''}`}
                 onClick={() => selectTool('style')}
               >
-                <AlignLeft size={14} />
+                <AlignLeft size={16} />
                 <span>{es ? 'Estilo' : 'Style'}</span>
               </button>
               <button
@@ -1169,7 +1169,7 @@ export const App: React.FC = () => {
                 className={`dock-tab ${activeTool === 'highlights' ? 'is-active' : ''}`}
                 onClick={() => selectTool('highlights')}
               >
-                <Zap size={14} />
+                <Zap size={16} />
                 <span>{es ? 'Clips' : 'Viral'}</span>
                 {highlights.length > 0 && <span className="dock-badge mono">{highlights.length}</span>}
               </button>
@@ -1180,7 +1180,7 @@ export const App: React.FC = () => {
                 className={`dock-tab ${activeTool === 'transcript' ? 'is-active' : ''}`}
                 onClick={() => selectTool('transcript')}
               >
-                <Scissors size={14} />
+                <Scissors size={16} />
                 <span>{es ? 'Guion' : 'Script'}</span>
               </button>
               <button
@@ -1190,7 +1190,7 @@ export const App: React.FC = () => {
                 className={`dock-tab ${activeTool === 'exports' ? 'is-active' : ''}`}
                 onClick={() => selectTool('exports')}
               >
-                <LayoutGrid size={14} />
+                <LayoutGrid size={16} />
                 <span>Export</span>
                 {exportsList.length > 0 && <span className="dock-badge mono">{exportsList.length}</span>}
               </button>
@@ -1402,10 +1402,10 @@ export const App: React.FC = () => {
                                 {p.uppercase ? 'WORD!' : 'Word'}
                               </span>
                               <span>
-                                <strong style={{ display: 'block', fontSize: 13.5, textTransform: 'capitalize' }}>
+                                <strong style={{ display: 'block', fontSize: 14.5, textTransform: 'capitalize' }}>
                                   {p.name}
                                 </strong>
-                                <small style={{ color: 'var(--ink-muted)', fontSize: 12 }}>{p.description}</small>
+                                <small style={{ color: 'var(--ink-secondary)', fontSize: 13 }}>{p.description}</small>
                               </span>
                             </button>
                           ))}
@@ -1490,12 +1490,12 @@ export const App: React.FC = () => {
                       {highlights.map((hl, idx) => (
                         <div key={`${hl.start}-${idx}`} className="hl-item">
                           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                            <strong style={{ fontSize: 13.5 }}>{hl.hook_suggestion}</strong>
-                            <span className="mono" style={{ fontSize: 12, color: 'var(--live)' }}>
+                            <strong style={{ fontSize: 14.5 }}>{hl.hook_suggestion}</strong>
+                            <span className="mono" style={{ fontSize: 13, color: 'var(--live)' }}>
                               {hl.score.toFixed(1)}
                             </span>
                           </div>
-                          <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>{hl.preview_text}</div>
+                          <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>{hl.preview_text}</div>
                           <div className="hl-tags">
                             {hl.reasons.map((r) => (
                               <span key={r} className="hl-tag">
@@ -1591,7 +1591,7 @@ export const App: React.FC = () => {
                                 }
                               }}
                             >
-                              <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
+                              <span className="mono" style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
                                 {fmtTime(seg.start)}
                               </span>
                               {isEditing ? (
@@ -1615,7 +1615,7 @@ export const App: React.FC = () => {
                                   </button>
                                 </form>
                               ) : (
-                                <span style={{ fontSize: 13 }}>{seg.text}</span>
+                                <span style={{ fontSize: 14 }}>{seg.text}</span>
                               )}
                               {!isEditing && (
                                 <button

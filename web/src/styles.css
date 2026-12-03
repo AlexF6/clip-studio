@@ -429,7 +429,7 @@ kbd {
   margin: 0 auto;
   padding: 12px 20px 14px;
   display: grid;
-  grid-template-columns: 348px minmax(0, 1fr) 352px;
+  grid-template-columns: 388px minmax(0, 1fr) 352px;
   gap: 18px;
   align-items: start;
 }
@@ -469,14 +469,14 @@ kbd {
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-muted);
-  border-radius: 8px;
-  padding: 9px 4px;
+  border-radius: 9px;
+  padding: 10px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
   transition: all 140ms var(--ease);
@@ -522,21 +522,26 @@ kbd {
 }
 
 .inspector-body {
-  padding: 15px;
+  padding: 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 16px;
+}
+
+.inspector-dock .m-btn.sm {
+  padding: 8px 12px;
+  font-size: 13.5px;
 }
 
 .inspector-cv-card {
-  border-radius: 11px;
+  border-radius: 12px;
   border: 1px solid var(--border);
-  background: rgba(7, 8, 10, 0.6);
-  padding: 12px;
+  background: rgba(7, 8, 10, 0.65);
+  padding: 13px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
 }
 
 .cv-card-top {
@@ -549,10 +554,10 @@ kbd {
 .cv-card-label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--ink-secondary);
+  font-size: 13px;
+  color: var(--ink);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -560,9 +565,9 @@ kbd {
 }
 
 .pop-section-label {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   margin-bottom: 8px;
@@ -571,45 +576,47 @@ kbd {
 .pop-mode-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 9px;
 }
 
 .pop-mode-btn {
   text-align: left;
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.02);
-  border-radius: 10px;
-  padding: 10px 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border-radius: 11px;
+  padding: 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   transition: all 140ms ease;
 }
 
 .pop-mode-btn:hover {
   border-color: var(--border-strong);
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.055);
 }
 
 .pop-mode-btn.is-active {
-  border-color: rgba(233, 180, 76, 0.65);
+  border-color: rgba(233, 180, 76, 0.72);
   background: var(--accent-dim);
 }
 
 .pop-mode-btn strong {
-  font-size: 13.5px;
+  font-size: 14.5px;
+  line-height: 1.25;
   color: var(--ink);
 }
 
 .pop-mode-btn small {
-  font-size: 11.5px;
-  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--ink-secondary);
 }
 
 .pop-seg {
   display: inline-flex;
   padding: 3px;
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--bg);
   border: 1px solid var(--border);
   width: 100%;
@@ -619,9 +626,9 @@ kbd {
   flex: 1;
   border: 0;
   background: transparent;
-  padding: 7px 9px;
+  padding: 8px 9px;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-muted);
 }
@@ -1317,8 +1324,8 @@ kbd {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 9px;
-  padding: 8px 11px;
-  font-size: 13.5px;
+  padding: 9px 12px;
+  font-size: 14px;
   color: var(--ink);
 }
 
@@ -1332,7 +1339,7 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13.5px;
   color: var(--ink-secondary);
 }
 
@@ -1388,13 +1395,13 @@ kbd {
 
 .seg-item {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
   border: 1px solid transparent;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -1453,10 +1460,10 @@ kbd {
 .check-label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   cursor: pointer;
   color: var(--ink-secondary);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .check-label input {
