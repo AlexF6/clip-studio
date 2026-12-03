@@ -39,7 +39,7 @@ import { DictionaryModal } from './components/DictionaryModal';
 import { EditorialShowcase } from './components/EditorialShowcase';
 import { SourceMonitor } from './components/SourceMonitor';
 import { TimelineDeck, fmtTime } from './components/TimelineDeck';
-import { DEFAULT_PRESETS, DEMO_VIDEOS } from './data/demoCatalog';
+import { DEFAULT_PRESETS, DEMO_TRACKS, DEMO_TRANSCRIPTS, DEMO_VIDEOS } from './data/demoCatalog';
 import { exportClipInBrowser } from './engine/exporter';
 import { clamp, defaultRegions, renderCompositeFrame } from './engine/framing';
 import {
@@ -166,7 +166,9 @@ export const App: React.FC = () => {
   const [cvHud, setCvHud] = useState<boolean>(true);
   const [safeZone, setSafeZone] = useState<SafeZonePlatform>('off');
 
-  const [transcript, setTranscript] = useState<TranscriptResult | null>(null);
+  const [transcript, setTranscript] = useState<TranscriptResult | null>(
+    () => DEMO_TRANSCRIPTS[DEMO_VIDEOS[0].name] ?? null,
+  );
   const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [showDict, setShowDict] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -184,7 +186,9 @@ export const App: React.FC = () => {
     return out;
   }, [wave]);
 
-  const [track, setTrack] = useState<SpeakerTrack | null>(null);
+  const [track, setTrack] = useState<SpeakerTrack | null>(
+    () => DEMO_TRACKS[DEMO_VIDEOS[0].name] ?? null,
+  );
   const [trackingBusy, setTrackingBusy] = useState<boolean>(false);
   const [trackProgress, setTrackProgress] = useState<number>(0);
 
@@ -283,21 +287,32 @@ export const App: React.FC = () => {
       },
     }));
 
+    // Hydrate demo transcript & speaker track synchronously so the first frame
+    // immediately locks onto the active speaker with zero center-to-face jump.
+    const instantTranscript = activeVideo.isDemo ? DEMO_TRANSCRIPTS[activeVideo.name] ?? null : null;
+    const instantTrack = activeVideo.isDemo ? DEMO_TRACKS[activeVideo.name] ?? null : null;
+    if (instantTranscript) {
+      setTranscript(instantTranscript);
+      setHighlights(findBestHighlights(instantTranscript, 3, Math.min(3.5, Math.max(2, baseDur * 0.35)), 58));
+    }
+    if (instantTrack) {
+      setTrack(instantTrack);
+    }
+
+    // Fetch transcript, track, and waveform independently so audio decoding
+    // never delays face tracking or word chips.
     (async () => {
-      const [tr, wf] = await Promise.all([
-        fetchTranscript(caps.runtime, activeVideo, settings.model, settings.language),
-        fetchWaveform(caps.runtime, activeVideo),
-      ]);
+      const tr = await fetchTranscript(caps.runtime, activeVideo, settings.model, settings.language);
       if (cancelled) return;
       setTranscript(tr);
-      setWave(wf.peaks);
-      setWaveRate(wf.rate);
       if (tr) {
         setHighlights(findBestHighlights(tr, 3, Math.min(3.5, Math.max(2, baseDur * 0.35)), 58));
       } else {
         setHighlights([]);
       }
+    })();
 
+    (async () => {
       try {
         const initialTrack = await computeTrack({
           runtime: caps.runtime,
@@ -309,8 +324,15 @@ export const App: React.FC = () => {
         });
         if (!cancelled) setTrack(initialTrack);
       } catch {
-        if (!cancelled) setTrack(null);
+        if (!cancelled && !instantTrack) setTrack(null);
       }
+    })();
+
+    (async () => {
+      const wf = await fetchWaveform(caps.runtime, activeVideo);
+      if (cancelled) return;
+      setWave(wf.peaks);
+      setWaveRate(wf.rate);
     })();
 
     return () => {
