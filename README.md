@@ -2,6 +2,10 @@
 
 Herramienta en **Python + FFmpeg + Faster-Whisper + OpenCV** para transformar videos horizontales o verticales en clips cortos **9:16 (1080x1920)** con subtítulos dinámicos palabra por palabra (estilo Hormozi / TikTok), seguimiento inteligente de rostro, fondo difuminado, pantalla dividida, hooks superiores y barra de progreso.
 
+## 🌐 App web (`web/`)
+
+Versión de navegador del estudio (React + Vite + TypeScript): editor con timeline por palabras, subtítulos y encuadre vertical. La detección de rostro (YuNet) corre en el navegador con **ONNX Runtime Web (WASM)**, sin servidor. Para probarla: `cd web && pnpm install && pnpm dev`.
+
 ## 🚀 Estructura del Proyecto
 
 - `input/`: Coloca aquí los videos originales que quieras procesar (o pasa cualquier ruta de tu PC).
@@ -49,7 +53,7 @@ Biblioteca con subida por arrastre, reproductor con línea de tiempo (atajos `Es
 
 **Formato (`--aspect`)**: `9:16` (por defecto), `4:5` o `1:1`. Las regiones son fracciones `x,y,ancho,alto` del video original, p. ej. `--region-a 0.72,0.6,0.2,0.35`.
 
-**Transcripción por GPU (opcional)**: con `engines.yaml` configurado, Whisper corre en la GPU con whisper.cpp + Vulkan (sirve para AMD, NVIDIA e Intel). En una AMD Radeon RX 6600, el modelo `small` va a ~8× tiempo real frente a ~3× en CPU. Para recompilarlo: `C:\Users\perol\clips-gpu\build.bat` (requiere Visual Studio Build Tools con C++, CMake y el SDK de Vulkan). Los modelos GGML se descargan solos la primera vez. Si la GPU falla, se vuelve a la CPU automáticamente; `default_engine: cpu` la desactiva.
+**Transcripción por GPU (opcional)**: con `engines.yaml` configurado, Whisper corre en la GPU con whisper.cpp + Vulkan (sirve para AMD, NVIDIA e Intel). En una AMD Radeon RX 6600, el modelo `small` va a ~8× tiempo real frente a ~3× en CPU. Para compilar whisper.cpp con Vulkan, sigue sus instrucciones de build (requiere Visual Studio Build Tools con C++, CMake y el SDK de Vulkan). Los modelos GGML se descargan solos la primera vez. Si la GPU falla, se vuelve a la CPU automáticamente; `default_engine: cpu` la desactiva.
 
 **100 % local y gratis**: no usa API keys ni servicios en la nube. Whisper y el detector de caras (`assets/models/face_detection_yunet.onnx`) corren en tu CPU; el modelo de Whisper solo se descarga de Hugging Face la primera vez.
 

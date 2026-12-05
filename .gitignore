@@ -11,3 +11,6 @@ web/node_modules/
 web/dist/
 web/public/ort/
 
+
+# Configuración local de motores (copia engines.yaml.example)
+engines.yaml
