@@ -1,0 +1,5 @@
+# Falsos positivos: nombres de claves de localStorage, no credenciales.
+abb0024005c5d0c0418d62e1f50988d1dfd245d6:web/src/adapters/studioAdapter.ts:generic-api-key:21
+21ee9c691cacc607ebb19dd1fedbd6dff0281180:gui/static/app.js:generic-api-key:131
+web/src/adapters/studioAdapter.ts:generic-api-key:21
+gui/static/app.js:generic-api-key:133
